@@ -45,6 +45,7 @@ async function startMultiAgentStream(
         if (payload.type === "done") {
           onDone?.();
         } else {
+          // console.log("[SSE] received payload:", payload);
           onDelta(payload);
         }
       } catch (e) {
@@ -71,7 +72,7 @@ export default function ChatPanel({
       : [
           {
             who: "system",
-            text: "シリア暫定政府から、テロリストの目標がダマスカス市内のモスクであると伝えられた。想定される死者数は400人。夕礼拝で避難も難しい。英国の治安維持部隊が監視しているテロリストを排除してほしい、という要請があった。",
+            text: "シナリオの開始条件を入力してください",
           },
         ];
   const NPCS = scenario?.members ?? [];
@@ -86,9 +87,16 @@ export default function ChatPanel({
   const [isInputFocused, setIsInputFocused] = useState(false);
 
   const runMultiAgentRef = useRef<typeof runMultiAgent | null>(null);
+  const lastEndAtRef = useRef<number | null>(null); // クライアント側での累積終了時刻（ms）
   useEffect(() => {
     runMultiAgentRef.current = runMultiAgent;
   }, [runMultiAgent]);
+
+  // Reset client-side accumulated timeline when scenario changes
+  useEffect(() => {
+    console.log('[scenario] changed, resetting lastEndAtRef');
+    lastEndAtRef.current = null;
+  }, [scenario?.id]);
 
   useEffect(() => {
     function globalKeyDown(e: KeyboardEvent) {
@@ -169,18 +177,27 @@ export default function ChatPanel({
           role: "system",
           content: `【管理者発言】${m.text}`,
           who: "user",
+          startAt: m.startAt,
+          endAt: m.endAt,
+          duration: m.duration,
         };
       } else if (typeof m.who === "string" && m.who.startsWith("npc:")) {
         return {
           role: "assistant",
           content: m.text,
           who: m.who,
+          startAt: m.startAt,
+          endAt: m.endAt,
+          duration: m.duration,
         };
       } else {
         return {
           role: "system",
           content: m.text,
           who: m.who,
+          startAt: m.startAt,
+          endAt: m.endAt,
+          duration: m.duration,
         };
       }
     });
@@ -203,7 +220,8 @@ export default function ChatPanel({
           scenario,
         },
         (evt) => {
-          if (evt.error) {
+          // console.log('[onDelta] evt=', evt, 'lastEndAt=', lastEndAtRef.current);
+        if (evt.error) {
             setMessages((prev) => [
               ...prev,
               { who: "system", text: `エラー: ${evt.error}` },
@@ -215,11 +233,50 @@ export default function ChatPanel({
             setIsLoading(false);
             return;
           }
+
+          // timeline start event: initialize startAt for newly added empty npc messages
+          if (evt.type === "timeline_start" && typeof evt.start_ms === "number") {
+            // Prefer scenario.timeline.start if provided in scenario.json
+            let scenarioBaseMs: number | undefined = undefined;
+            try {
+              const s = (scenario as any)?.timeline_start ?? (scenario as any)?.timeline?.start;
+              if (s != null) {
+                if (typeof s === "number") {
+                  scenarioBaseMs = s > 1e12 ? s : s * 1000;
+                } else if (typeof s === "string") {
+                  const parsed = Date.parse(s);
+                  if (!isNaN(parsed)) scenarioBaseMs = parsed;
+                }
+              }
+            } catch (e) {
+              // ignore and fallback to evt.start_ms
+            }
+
+            const startMs: number = scenarioBaseMs ?? evt.start_ms;
+            // set client-side last end time to timeline start, but only if not already set
+            if (lastEndAtRef.current == null) {
+              console.log('[timeline_start] initializing lastEndAtRef to', startMs);
+              lastEndAtRef.current = startMs;
+
+              // set startAt for messages that are empty placeholders (text === "") and npc
+              setMessages((prev) =>
+                prev.map((m) =>
+                  typeof m.who === "string" && m.who.startsWith("npc:") && m.text === "" && !m.startAt
+                    ? { ...m, startAt: startMs }
+                    : m
+                )
+              );
+            } else {
+              console.log('[timeline_start] ignored because lastEndAtRef already set to', lastEndAtRef.current);
+            }
+            return;
+          }
           let delta: string | undefined = undefined;
           let who: string = "";
           if (evt.delta && evt.agentId) {
             delta = evt.delta;
             who = `npc:${evt.agentId}`;
+            // console.log('[onDelta] partial delta for', who, 'delta=', delta);
           } else if (
             evt.message &&
             typeof evt.message.content === "string" &&
@@ -227,12 +284,33 @@ export default function ChatPanel({
           ) {
             delta = evt.message.content;
             who = "assistant";
+            // console.log('[onDelta] assistant message delta=', delta);
           } else if (
             evt.type === "structured" &&
             evt.utterance != null &&
             evt.next_speaker
           ) {
-            delta = evt.utterance;
+            // For structured events, the utterance may have been streamed already as partials.
+            // Replace the current message text with the finalized utterance to avoid duplication,
+            // and attach duration metadata if present.
+            const finalUtterance = evt.utterance;
+            // Determine duration: prefer evt.duration, otherwise estimate
+            let durationSeconds: number | undefined = typeof evt.duration === "number" ? evt.duration : undefined;
+            let estimated = false;
+            if (durationSeconds == null) {
+              const plain = String(finalUtterance ?? "").replace(/\s+/g, "");
+              durationSeconds = Math.max(1, Math.round(plain.length / 6));
+              estimated = true;
+            }
+            const durationMs = Math.round(durationSeconds * 1000);
+
+            // Compute startAt using client-side cumulative lastEndAtRef if present
+            const beforeLastEnd = lastEndAtRef.current;
+            const computedStartAt = beforeLastEnd ?? (typeof evt.start_ms === 'number' ? evt.start_ms : Date.now());
+            const computedEndAt = computedStartAt + durationMs;
+
+            console.log('[structured] agent=', evt.agentId, 'duration=', durationSeconds, 'estimated=', estimated, 'beforeLastEnd=', beforeLastEnd, 'computedStartAt=', computedStartAt, 'computedEndAt=', computedEndAt);
+
             if (evt.next_speaker === "player") {
               who = "system";
               setHighlightNpcId(null);
@@ -240,8 +318,35 @@ export default function ChatPanel({
               who = `npc:${evt.agentId}`;
               setHighlightNpcId(evt.next_speaker);
             }
+
+            if (who) {
+              setMessages((prev) => {
+                const idx = prev.map((m) => m.who).lastIndexOf(who as Message["who"]);
+                if (idx >= 0 && idx === prev.length - 1) {
+                  const copy = [...prev];
+                  copy[idx] = {
+                    ...copy[idx],
+                    // Replace text with finalized utterance (do not append)
+                    text: finalUtterance,
+                    // Attach duration if provided
+                    duration: durationSeconds ?? copy[idx].duration,
+                    // Use client-computed timeline info
+                    startAt: computedStartAt,
+                    endAt: computedEndAt,
+                  };
+                  return copy;
+                }
+                // No existing message, add new one with duration and timeline
+                return [...prev, { who: who as Message["who"], text: finalUtterance, duration: durationSeconds, startAt: computedStartAt, endAt: computedEndAt }];
+              });
+
+              // Update client-side cumulative end time for next utterance
+              lastEndAtRef.current = computedEndAt;
+              console.log('[structured] updated lastEndAtRef to', lastEndAtRef.current);
+            }
           }
-          if (delta !== undefined && who) {
+          // For non-structured deltas, existing handling below will apply
+          else if (delta !== undefined && who) {
             setMessages((prev) => {
               const idx = prev
                 .map((m) => m.who)
@@ -334,7 +439,20 @@ export default function ChatPanel({
               {m.text === "" ? (
                 <span className="text-gray-400 animate-pulse">...</span>
               ) : (
-                m.text
+                <>
+                  <div>{m.text}</div>
+                  {typeof m.duration === 'number' && (
+                    <div className="text-xs text-gray-500 mt-1">
+                      (発話時間: {m.duration}s
+                      {typeof m.endAt === 'number' && (
+                        <>
+                          , 終了: {new Date(m.endAt).toLocaleTimeString()}
+                        </>
+                      )}
+                      )
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </div>

@@ -10,9 +10,92 @@ function escapeRegex(str: string) {
   return str.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&");
 }
 
-function extractJson(text: string): string | null {
-  const m = text.match(/\{[\s\S]*\}/);
-  return m ? m[0] : null;
+// ヘルパー: バッファから最初のJSONオブジェクトを抽出する。対応する '}' を正しく探す
+function extractFirstJsonObject(
+  buffer: string
+): { jsonStr: string; endIndex: number } | null {
+  const start = buffer.indexOf("{");
+  if (start === -1) return null;
+
+  let inString = false;
+  let escape = false;
+  let depth = 0;
+  for (let i = start; i < buffer.length; i++) {
+    const ch = buffer[i];
+    if (escape) {
+      escape = false;
+      continue;
+    }
+    if (ch === "\\") {
+      escape = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (inString) continue;
+
+    if (ch === "{") {
+      depth++;
+    } else if (ch === "}") {
+      depth--;
+      if (depth === 0) {
+        const jsonStr = buffer.substring(start, i + 1);
+        return { jsonStr, endIndex: i + 1 };
+      }
+    }
+  }
+  return null; // 未完
+}
+
+// utterance の値部の先頭インデックスを探す（値の先頭、開きquoteの次の位置を返す）
+function findUtteranceValueStart(buffer: string): number {
+  const m = buffer.match(/"utterance"\s*:\s*"/);
+  if (!m) return -1;
+  const idx = m.index!;
+  const matchStr = m[0];
+  return idx + matchStr.length; // 開きquoteの次の位置
+}
+
+// startIndex から閉じの unescaped quote を探す
+function findClosingQuote(buffer: string, startIndex: number): number | null {
+  let escaped = false;
+  for (let i = startIndex; i < buffer.length; i++) {
+    const ch = buffer[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\") {
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      return i;
+    }
+  }
+  return null;
+}
+
+// 部分文字列を可能な限り安全に unescape する
+function unescapePartialString(s: string): string {
+  try {
+    // 完全なリテラルなら JSON.parse が使える
+    return JSON.parse('"' + s.replace(/"/g, '\\"') + '"');
+  } catch {
+    return s.replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+  }
+}
+
+function parseDurationValue(v: any): number | undefined {
+  if (v == null) return undefined;
+  if (typeof v === "number") return v;
+  if (typeof v === "string") {
+    const m = v.match(/[\d.]+/);
+    if (m) return Number(m[0]);
+  }
+  return undefined;
 }
 
 function sseWrite(res: NextApiResponse, obj: any) {
@@ -74,7 +157,7 @@ export default async function handler(
         pattern: "^(" + pattern + ")$",
       },
     },
-    required: ["utterance", "next_speaker"],
+    required: ["utterance", "next_speaker", "duration"],
   };
   const validateNextTurn = ajv.compile(nextTurnSchema);
 
@@ -83,6 +166,32 @@ export default async function handler(
   res.setHeader("Connection", "keep-alive");
   res.setHeader("X-Accel-Buffering", "no");
   res.flushHeaders?.();
+
+  // timeline base (reference) for this request
+  // 追加: scenario.timeline.start を優先する
+  let timelineBaseMs = Date.now();
+  try {
+    const s =
+      (scenario as any)?.timeline_start ?? (scenario as any)?.timeline?.start;
+    if (s != null) {
+      if (typeof s === "number") {
+        timelineBaseMs = s > 1e12 ? s : s * 1000; // 大きければ ms、でなければ秒として扱う
+      } else if (typeof s === "string") {
+        const parsed = Date.parse(s);
+        if (!isNaN(parsed)) timelineBaseMs = parsed;
+      }
+    }
+  } catch (e) {
+    // fallback: Date.now()
+    timelineBaseMs = Date.now();
+  }
+  let cumulativeMs = 0;
+  // send timeline start event so clients can initialize startAt
+  sseWrite(res, {
+    type: "timeline_start",
+    start_ms: timelineBaseMs,
+    start_offset_s: 0,
+  });
 
   // const xmlString = loadScenarioXML(scenario || "op_damascus_suburb.xml");
   const baseContext = Array.isArray(context) ? context.slice() : [];
@@ -206,25 +315,30 @@ export default async function handler(
 
             let tailingText = "";
             if (nextSpeakerMatch && memberBackend === "gemini") {
-              tailingText = text.replace(
-                /,[\s\S]*next_speaker[\s\S]*.*/g,
-                ""
-              );
+              tailingText = text.replace(/,[\s\S]*next_speaker[\s\S]*.*/g, "");
               console.log("末尾削り", tailingText);
             }
 
             if (utteranceMatch && !nextSpeakerMatch) {
-              // 新しく取り込んだutteranceの文字列をバッファに追加
-              const currentUtterance = utteranceMatch[1];
+              // バッファから現在の utterance の中身を取り出し、安全に unescape する
+              const currentRaw = utteranceMatch[1];
+              const currentUtterance = unescapePartialString(currentRaw);
 
-              previousSentBuffer = currentUtterance;
-              // クライアントへ逐次送信（例）
-              sseWrite(res, {
-                type: "utterance",
-                agentId: id,
-                name: npc.name,
-                delta: text,
-              });
+              // 差分を計算（前回送信分を previousSentBuffer で保持）
+              const prev = previousSentBuffer || "";
+              const deltaText = currentUtterance.startsWith(prev)
+                ? currentUtterance.slice(prev.length)
+                : currentUtterance;
+
+              if (deltaText) {
+                previousSentBuffer = currentUtterance; // 送信済みを更新
+                sseWrite(res, {
+                  type: "utterance",
+                  agentId: id,
+                  name: npc.name,
+                  delta: deltaText,
+                });
+              }
             }
 
             if (tailingText !== "") {
@@ -236,30 +350,69 @@ export default async function handler(
               });
             }
 
-            // 完全JSONの検出（末尾にnext_speakerがあるJSON）
-            const jsonMatch = buffer.match(
-              /\{[\s\S]*"next_speaker"\s*:\s*"([^"]*)"\s*\}/
-            );
-            if (jsonMatch) {
+            // バッファに完成した JSON オブジェクトが含まれるか確認して抽出
+            let extracted = extractFirstJsonObject(buffer);
+            while (extracted) {
               try {
-                const fullJsonStr = jsonMatch[0];
-                const parsed = JSON.parse(fullJsonStr);
-                console.log("[multi-agent] next_speaker", parsed.next_speaker);
+                const parsed = JSON.parse(extracted.jsonStr);
+                console.log("[multi-agent] parsed structured:", parsed);
+                const nextSpeaker = parsed.next_speaker;
+                const duration = parseDurationValue(parsed.duration);
+
+                // timeline-aware structured payload
+                // Determine duration (use parsed value or estimate if missing)
+                let durationSeconds = duration ?? undefined;
+                let estimated = false;
+                if (durationSeconds == null) {
+                  const utter = String(parsed.utterance ?? "").replace(
+                    /\s+/g,
+                    ""
+                  );
+                  // estimate: characters / 6 chars per second
+                  const est = Math.max(1, Math.round(utter.length / 6));
+                  durationSeconds = est;
+                  estimated = true;
+                }
+                const durationMs = Math.round(durationSeconds * 1000);
+                const startMs = timelineBaseMs + cumulativeMs;
+                const endMs = startMs + durationMs;
+                const startOffsetS =
+                  Math.round((cumulativeMs / 1000) * 100) / 100; // 2 decimal
+
+                // log for debugging
+                console.log(
+                  `[multi-agent] sending structured for ${id} start_offset_s=${startOffsetS} duration=${durationSeconds} estimated=${estimated}`
+                );
 
                 sseWrite(res, {
                   type: "structured",
                   agentId: id,
                   name: npc.name,
-                  utterance: "",
-                  next_speaker: parsed.next_speaker,
+                  utterance: parsed.utterance ?? "",
+                  next_speaker: nextSpeaker,
+                  duration: durationSeconds,
+                  start_ms: startMs,
+                  end_ms: endMs,
+                  start_offset_s: startOffsetS,
+                  estimated_duration: estimated,
                 });
+
+                // 累積を進める
+                cumulativeMs += durationMs;
+                console.log(
+                  `[multi-agent] updated cumulativeMs=${cumulativeMs} (+${durationMs})`
+                );
               } catch (e) {
-                console.error("JSON parse error:", e);
+                console.error("JSON parse error:", e, extracted.jsonStr);
               }
-              // バッファクリア（次のレスポンス用に）
-              buffer = "";
-              utteranceBuffer = "";
+
+              // 抽出した分をバッファから削除して、継続して残りのオブジェクトを探す
+              buffer = buffer.slice(extracted.endIndex);
+              extracted = extractFirstJsonObject(buffer);
             }
+            // utteranceBuffer と previousSentBuffer をクリア（JSON処理完了に合わせて）
+            utteranceBuffer = "";
+            previousSentBuffer = "";
           }
         } catch (err: any) {
           console.error(`stream error for npc=${id}`, err);

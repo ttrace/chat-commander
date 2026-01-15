@@ -6,6 +6,9 @@ export type Message = {
   text: string;
   backend?: Backend;
   model?: string;
+  duration?: number; // 追加: 発言にかかる想定時間（秒）
+  startAt?: number; // ms since epoch
+  endAt?: number;   // ms since epoch
 };
 
 // 登場人物（メンバー/NPC/エージェント）

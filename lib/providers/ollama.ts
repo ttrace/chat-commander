@@ -38,11 +38,44 @@ function buildMessages({
     { role: "system", content: npc.persona },
     { role: "system", content: behavior?.join("\n") || "" },
     { role: "system", content: JSON.stringify(knowledge) },
-    ...baseContext.map((m) => ({
-      role: m.role === "user" ? "user" : "assistant",
-      who: m.who,
-      content: `${m.who}の発言：${m.content}`,
-    })),
+    ...baseContext.map((m: any) => {
+      // Prefer client-provided computed endAt; fall back to startAt
+      let timeMs: number | undefined = undefined;
+      if (typeof m.endAt === "number") timeMs = m.endAt;
+      else if (typeof m.startAt === "number") timeMs = m.startAt;
+
+      // format timestamp as: 2024.11.1 11:20 AM
+      function formatTimestamp(ms: number): string {
+        const d = new Date(ms);
+        const year = d.getFullYear();
+        const month = d.getMonth() + 1;
+        const day = d.getDate();
+        let hours = d.getHours();
+        const minutes = d.getMinutes();
+        const seconds = d.getSeconds();
+        const ampm = hours >= 12 ? "PM" : "AM";
+        let hour12 = hours % 12;
+        if (hour12 === 0) hour12 = 12;
+        const minuteStr = String(minutes).padStart(2, "0");
+        const secondStr = String(seconds).padStart(2, "0");
+        return `${hour12}:${minuteStr}:${secondStr} ${ampm}`;
+      }
+
+      let timeStr = "";
+      if (typeof timeMs === "number") {
+        try {
+          timeStr = formatTimestamp(timeMs);
+        } catch {
+          timeStr = "";
+        }
+      }
+      const speakerLabel = m.who ? `${m.who}${timeStr ? ` ${timeStr}` : ""}` : "";
+      return {
+        role: m.role === "user" ? "user" : "assistant",
+        who: m.who,
+        content: `${speakerLabel} の発言：${m.content} ${timeStr ? ` ${timeStr}` : ""}`,
+      };
+    }),
   ];
 }
 
