@@ -39,6 +39,8 @@ type MainPanelProps = {
   setBackend: (b: Backend) => void;
   ollamaModel: string;
   setOllamaModel: (m: string) => void;
+  ollamaServerAddress: string;
+  setOllamaServerAddress: (address: string) => void;
 };
 
 export default function MainPanel({
@@ -54,6 +56,8 @@ export default function MainPanel({
   setBackend,
   ollamaModel,
   setOllamaModel,
+  ollamaServerAddress,
+  setOllamaServerAddress,
 }: MainPanelProps) {
   const [scenarioList, setScenarioList] = useState<ScenarioListItem[]>([]);
 
@@ -130,6 +134,8 @@ export default function MainPanel({
           setBackend={setBackend}
           ollamaModel={ollamaModel}
           setOllamaModel={setOllamaModel}
+          ollamaServerAddress={ollamaServerAddress}
+          setOllamaServerAddress={setOllamaServerAddress}
         />
         <label htmlFor="theme-select">テーマ切替：</label>
         <div className="select-wrapper">

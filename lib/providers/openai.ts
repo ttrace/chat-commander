@@ -10,7 +10,7 @@ const schema = {
     properties: {
       utterance: {
         type: "string",
-        description: "今回の発言（日本語の自然文）。会議に出す台詞そのもの。",
+        description: "今回の発言（出力言語の自然文）。会議に出す台詞そのもの。",
       },
       next_speaker: {
         type: "string",
@@ -26,11 +26,11 @@ const schema = {
   },
 };
 
-// 環境変数で API キー取得
-const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
-if (!OPENAI_API_KEY) throw new Error("OPENAI_API_KEY is not set");
-
-const openai = new OpenAI({ apiKey: OPENAI_API_KEY });
+function getOpenAIClient() {
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) throw new Error("OPENAI_API_KEY is not set");
+  return new OpenAI({ apiKey });
+}
 
 // メッセージ変換
 function buildMessages({
@@ -98,11 +98,14 @@ async function callSync({
   model = "gpt-5-mini",
   messages,
   schema,
+  ollamaEndpoint: _ollamaEndpoint,
 }: {
   model?: string;
   messages: { role: string; content: string }[];
   schema?: object;
+  ollamaEndpoint?: string;
 }) {
+  const openai = getOpenAIClient();
   const response = await openai.chat.completions.create({
     model: model,
     messages: messages as ChatCompletionMessageParam[],
@@ -120,11 +123,14 @@ async function* callStream({
   model = "gpt-5.1",
   messages,
   scenario,
+  ollamaEndpoint: _ollamaEndpoint,
 }: {
   model?: string;
   messages: { role: string; content: string }[];
   scenario?: Scenario;
+  ollamaEndpoint?: string;
 }) {
+  const openai = getOpenAIClient();
   // console.log("[OpenAI callStream] model:", model);
   const speakerIds = (scenario?.members ?? []).map((m) => m.id);
   // 正規表現pattern
@@ -143,7 +149,8 @@ async function* callStream({
     model: model,
     messages: messages as ChatCompletionMessageParam[],
     response_format: { type: "json_schema", json_schema: schema as any },
-    reasoning_effort: "none",
+    // SDK type is behind API capabilities; keep runtime value and bypass only TS check.
+    reasoning_effort: "none" as any,
     stream: true,
   });
   for await (const part of response) {

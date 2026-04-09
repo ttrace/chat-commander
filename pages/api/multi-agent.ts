@@ -121,6 +121,7 @@ export default async function handler(
     reasoningEfforts = {},
     structured,
     model,
+    ollamaEndpoint,
   } = req.body as any;
 
   if (!backend || !(backend in PROVIDERS)) {
@@ -149,7 +150,7 @@ export default async function handler(
     properties: {
       utterance: {
         type: "string",
-        description: "今回の発言（日本語の自然文）。会議に出す台詞そのもの。",
+        description: "今回の発言（出力言語の自然文）。会議に出す台詞そのもの。",
       },
       next_speaker: {
         type: "string",
@@ -286,6 +287,7 @@ export default async function handler(
             model,
             messages: messagesWithJson,
             scenario,
+            ollamaEndpoint: typeof ollamaEndpoint === "string" ? ollamaEndpoint : undefined,
           })) {
             // console.log(`[multi-agent stream] npcId=${id} chunk:`, chunk);
             let text: string;

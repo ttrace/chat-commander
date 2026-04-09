@@ -7,7 +7,7 @@ const schema = {
   properties: {
     utterance: {
       type: Type.STRING,
-      description: "今回の発言（日本語の自然文）。会議に出す台詞そのもの。",
+      description: "今回の発言（出力言語の自然文）。会議に出す台詞そのもの。",
     },
     next_speaker: {
       type: Type.STRING,
@@ -21,10 +21,11 @@ const schema = {
   required: ["utterance", "next_speaker", "duration"],
 };
 
-// 環境変数で API キー取得
-const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
-if (!GEMINI_API_KEY) throw new Error("GEMINI_API_KEY is not set");
-const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
+function getGeminiClient() {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Error("GEMINI_API_KEY is not set");
+  return new GoogleGenAI({ apiKey });
+}
 
 // メッセージ変換
 function buildMessages({
@@ -90,10 +91,13 @@ function buildMessages({
 async function callSync({
   messages,
   scenario,
+  ollamaEndpoint: _ollamaEndpoint,
 }: {
   messages: { role: string; content: string }[];
   scenario?: Scenario;
+  ollamaEndpoint?: string;
 }) {
+  const ai = getGeminiClient();
   const systemPart = messages
     .filter((m) => m.role === "system")
     .map((m) => m.content)
@@ -120,10 +124,13 @@ async function callSync({
 async function* callStream({
   messages,
   scenario,
+  ollamaEndpoint: _ollamaEndpoint,
 }: {
   messages: { role: string; content: string }[];
   scenario?: Scenario;
+  ollamaEndpoint?: string;
 }) {
+  const ai = getGeminiClient();
   const speakerIds = (scenario?.members ?? []).map((m) => m.id);
   const pattern = speakerIds
     .map((id) => id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))

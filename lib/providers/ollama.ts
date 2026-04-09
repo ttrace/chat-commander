@@ -7,7 +7,7 @@ const schema = {
   properties: {
     utterance: {
       type: "string",
-      description: "今回の発言（日本語の自然文）。会議に出す台詞そのもの。",
+      description: "今回の発言（出力言語の自然文）。会議に出す台詞そのもの。",
     },
     next_speaker: {
       type: "string",
@@ -82,12 +82,14 @@ function buildMessages({
 async function callSync({
   model = "gemmma3:4b",
   messages,
+  ollamaEndpoint,
 }: {
   model?: string;
   messages: { role: string; content: string }[];
+  ollamaEndpoint?: string;
 }): Promise<string> {
   const prompt = messages.map((m) => `${m.role}: ${m.content}`).join("\n\n");
-  const endpoint = process.env.OLLAMA_API_ENDPOINT;
+  const endpoint = normalizeOllamaEndpoint(ollamaEndpoint ?? process.env.OLLAMA_API_ENDPOINT);
   if (!endpoint) throw new Error("OLLAMA_API_ENDPOINT is not set");
 
   const response = await fetch(endpoint, {
@@ -107,13 +109,16 @@ async function* callStream({
   model,
   messages,
   scenario,
+  ollamaEndpoint,
 }: {
   model?: string;
   messages: { role: string; content: string }[];
   scenario?: Scenario;
+  ollamaEndpoint?: string;
 }) {
-  const endpoint =
-    process.env.OLLAMA_API_ENDPOINT ?? "http://localhost:11434/api/generate";
+  const endpoint = normalizeOllamaEndpoint(
+    ollamaEndpoint ?? process.env.OLLAMA_API_ENDPOINT ?? "http://localhost:11434/api/generate"
+  );
 
   // console.log("[OpenAI callStream] model:", model);
   const speakerIds = (scenario?.members ?? []).map((m) => m.id);
@@ -200,3 +205,11 @@ const ollama: Provider = {
 };
 
 export default ollama;
+
+function normalizeOllamaEndpoint(raw: string | undefined): string {
+  const value = (raw ?? "").trim();
+  if (!value) return "";
+  if (value.endsWith("/api/generate")) return value;
+  if (value.endsWith("/")) return `${value}api/generate`;
+  return `${value}/api/generate`;
+}

@@ -6,8 +6,8 @@ import type { Scenario } from '../../types';
 export interface Provider {
   id: string;
   buildMessages: (opts: any) => any[];
-  callSync?: (opts: { model?: string; messages: any[]; schema?: object}) => Promise<string>;
-  callStream?: (opts: { model?: string; messages: any[]; scenario?: Scenario }) => AsyncIterable<string | { text: string }>;
+  callSync?: (opts: { model?: string; messages: any[]; schema?: object; ollamaEndpoint?: string }) => Promise<string>;
+  callStream?: (opts: { model?: string; messages: any[]; scenario?: Scenario; ollamaEndpoint?: string }) => AsyncIterable<string | { text: string }>;
 }
 
 export const PROVIDERS: Record<string, Provider> = {

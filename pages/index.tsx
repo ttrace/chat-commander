@@ -17,6 +17,7 @@ export default function Home() {
   const [selectorOpen, setSelectorOpen] = useState(false);
   const [backend, setBackend] = useState<Backend>("openai");
   const [ollamaModel, setOllamaModel] = useState("ollama:latest");
+  const [ollamaServerAddress, setOllamaServerAddress] = useState("http://localhost:11434");
 
   //テーマ
   const [theme, setTheme] = useState<string>("default");
@@ -54,6 +55,8 @@ export default function Home() {
             setBackend={setBackend}
             ollamaModel={ollamaModel}
             setOllamaModel={setOllamaModel}
+            ollamaServerAddress={ollamaServerAddress}
+            setOllamaServerAddress={setOllamaServerAddress}
           />
         </div>
         <div className="col-span-2 flex flex-col">
@@ -64,6 +67,7 @@ export default function Home() {
             setMessages={setMessages}
             backend={backend} // 追加: ChatPanelへ渡す
             ollamaModel={ollamaModel} // 追加: ChatPanelへ渡す
+            ollamaServerAddress={ollamaServerAddress}
             members={members} // 追加: ChatPanelへ渡す
           />
         </div>

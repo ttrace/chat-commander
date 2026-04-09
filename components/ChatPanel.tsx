@@ -8,6 +8,7 @@ type ChatPanelProps = {
   setMessages: React.Dispatch<React.SetStateAction<Message[]>>;
   backend: Backend;
   ollamaModel: string;
+  ollamaServerAddress: string;
   members?: Member[];
   // 必要なら他のpropsを追加
 };
@@ -62,6 +63,7 @@ export default function ChatPanel({
   setMessages,
   backend,
   ollamaModel,
+  ollamaServerAddress,
   members,
 }: ChatPanelProps) {
   const initialMessages: Message[] =
@@ -210,6 +212,7 @@ export default function ChatPanel({
           rounds,
           context: messagesArray,
           backend,
+          ollamaEndpoint: backend === "ollama" ? ollamaServerAddress : undefined,
           model:
             backend === "ollama"
               ? ollamaModel

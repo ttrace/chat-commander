@@ -8,6 +8,8 @@ function ModelSelectorPanel({
   setBackend,
   ollamaModel,
   setOllamaModel,
+  ollamaServerAddress,
+  setOllamaServerAddress,
 }: {
   open: boolean;
   onClose: () => void;
@@ -16,6 +18,8 @@ function ModelSelectorPanel({
   setBackend: (backend: Backend) => void;
   ollamaModel: string;
   setOllamaModel: (model: string) => void;
+  ollamaServerAddress: string;
+  setOllamaServerAddress: (address: string) => void;
 }) {
   if (!open) return null;
 
@@ -67,7 +71,7 @@ function ModelSelectorPanel({
         </fieldset>
 
         {backend === 'ollama' && (
-          <div className="mb-2">
+          <div className="mb-2 space-y-3">
             <label htmlFor="ollama-model-input" className="font-semibold block mb-1">
               Ollama Model Name:
             </label>
@@ -79,6 +83,22 @@ function ModelSelectorPanel({
               placeholder="Enter Ollama model name"
               className="border rounded px-2 py-1 w-full"
             />
+            <div>
+              <label htmlFor="ollama-server-input" className="font-semibold block mb-1">
+                Ollama Server Address:
+              </label>
+              <input
+                id="ollama-server-input"
+                type="text"
+                value={ollamaServerAddress}
+                onChange={(e) => setOllamaServerAddress(e.target.value)}
+                placeholder="http://localhost:11434"
+                className="border rounded px-2 py-1 w-full"
+              />
+              <p className="text-xs text-gray-500 mt-1">
+                例: http://192.168.1.10:11434
+              </p>
+            </div>
           </div>
         )}
       </div>
