@@ -1,6 +1,10 @@
 import { Provider } from "./index";
 import type { Scenario } from "../../types";
-import type { ChatCompletionMessageParam } from "openai/resources/chat";
+import {
+  buildPromptFromMessages,
+  buildProviderMessages,
+  buildSpeakerPattern,
+} from "./shared";
 
 const schema = {
   type: "object",
@@ -33,50 +37,14 @@ function buildMessages({
   behavior?: [];
   knowledge: JSON;
 }) {
-  return [
-    { role: "system", content: disclaimer },
-    { role: "system", content: npc.persona },
-    { role: "system", content: behavior?.join("\n") || "" },
-    { role: "system", content: JSON.stringify(knowledge) },
-    ...baseContext.map((m: any) => {
-      // Prefer client-provided computed endAt; fall back to startAt
-      let timeMs: number | undefined = undefined;
-      if (typeof m.endAt === "number") timeMs = m.endAt;
-      else if (typeof m.startAt === "number") timeMs = m.startAt;
-
-      // format timestamp as: 2024.11.1 11:20 AM
-      function formatTimestamp(ms: number): string {
-        const d = new Date(ms);
-        const year = d.getFullYear();
-        const month = d.getMonth() + 1;
-        const day = d.getDate();
-        let hours = d.getHours();
-        const minutes = d.getMinutes();
-        const seconds = d.getSeconds();
-        const ampm = hours >= 12 ? "PM" : "AM";
-        let hour12 = hours % 12;
-        if (hour12 === 0) hour12 = 12;
-        const minuteStr = String(minutes).padStart(2, "0");
-        const secondStr = String(seconds).padStart(2, "0");
-        return `${hour12}:${minuteStr}:${secondStr} ${ampm}`;
-      }
-
-      let timeStr = "";
-      if (typeof timeMs === "number") {
-        try {
-          timeStr = formatTimestamp(timeMs);
-        } catch {
-          timeStr = "";
-        }
-      }
-      const speakerLabel = m.who ? `${m.who}${timeStr ? ` ${timeStr}` : ""}` : "";
-      return {
-        role: m.role === "user" ? "user" : "assistant",
-        who: m.who,
-        content: `${speakerLabel} の発言：${m.content} ${timeStr ? ` ${timeStr}` : ""}`,
-      };
-    }),
-  ];
+  return buildProviderMessages({
+    npc,
+    baseContext,
+    disclaimer,
+    behavior,
+    knowledge,
+    mapContextRole: (role) => (role === "user" ? "user" : "assistant"),
+  });
 }
 
 async function callSync({
@@ -88,7 +56,7 @@ async function callSync({
   messages: { role: string; content: string }[];
   ollamaEndpoint?: string;
 }): Promise<string> {
-  const prompt = messages.map((m) => `${m.role}: ${m.content}`).join("\n\n");
+  const prompt = buildPromptFromMessages(messages);
   const endpoint = normalizeOllamaEndpoint(ollamaEndpoint ?? process.env.OLLAMA_API_ENDPOINT);
   if (!endpoint) throw new Error("OLLAMA_API_ENDPOINT is not set");
 
@@ -121,11 +89,7 @@ async function* callStream({
   );
 
   // console.log("[OpenAI callStream] model:", model);
-  const speakerIds = (scenario?.members ?? []).map((m) => m.id);
-  // 正規表現pattern
-  const pattern = speakerIds
-    .map((id) => id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-    .join("|");
+  const pattern = buildSpeakerPattern(scenario);
 
   const scenarioSchema = JSON.parse(JSON.stringify(schema));
   scenarioSchema.properties.next_speaker = {
@@ -134,18 +98,7 @@ async function* callStream({
     description: "次に話す登場人物のID",
   };
 
-  const systemPart = messages
-    .filter((m) => m.role === "system")
-    .map((m) => m.content)
-    .join("\n\n");
-  const conversationPart = messages
-    .filter((m) => m.role !== "system")
-    .map((m) => {
-      const roleLabel = m.role === "user" ? "ユーザー" : "アシスタント";
-      return `${roleLabel}: ${m.content}`;
-    })
-    .join("\n\n");
-  const prompt = [systemPart, conversationPart].filter(Boolean).join("\n\n");
+  const prompt = buildPromptFromMessages(messages);
   // console.log(`[ollama] callStream model=${model} prompt=`, prompt);
   const response = await fetch(endpoint, {
     method: "POST",
