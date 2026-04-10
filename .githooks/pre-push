@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+remote_name="${1:-}"
+
+# Protect private scenario from being pushed to GitHub origin.
+# Push is blocked only when the outgoing commit range includes this path.
+private_path='public/scenarios/op-eye-in-the-sky-follow/'
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  # Skip deletions
+  if [[ "$local_sha" == "0000000000000000000000000000000000000000" ]]; then
+    continue
+  fi
+
+  if [[ "$remote_sha" == "0000000000000000000000000000000000000000" ]]; then
+    range="$local_sha"
+  else
+    range="$remote_sha..$local_sha"
+  fi
+
+  if [[ "$remote_name" == "origin" ]] && git diff --name-only "$range" | grep -q "^${private_path}"; then
+    echo "ERROR: ${private_path} を含むため origin への push を拒否しました。"
+    echo "必要な場合は private 用の別リモートに push してください。"
+    exit 1
+  fi
+done
+
+exit 0
