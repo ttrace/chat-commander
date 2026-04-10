@@ -100,6 +100,21 @@ function parseDurationValue(v: any): number | undefined {
   return undefined;
 }
 
+function parseGoalScoreValue(v: any): number | undefined {
+  if (v == null) return undefined;
+  if (typeof v === "number" && Number.isFinite(v)) {
+    return Math.max(0, Math.min(100, v));
+  }
+  if (typeof v === "string") {
+    const m = v.match(/[\d.]+/);
+    if (m) {
+      const n = Number(m[0]);
+      if (Number.isFinite(n)) return Math.max(0, Math.min(100, n));
+    }
+  }
+  return undefined;
+}
+
 function parseStructuredFromText(raw: string): any | null {
   if (!raw) return null;
   const text = raw.replace(/```json(l)?\s*/g, "").replace(/```/g, "");
@@ -110,6 +125,44 @@ function parseStructuredFromText(raw: string): any | null {
   } catch {
     return null;
   }
+}
+
+function normalizeNextSpeakers(value: any): string[] {
+  if (Array.isArray(value)) {
+    return value
+      .map((v) => String(v || "").trim())
+      .filter(Boolean)
+      .slice(0, 2);
+  }
+  if (typeof value === "string" && value.trim()) {
+    return [value.trim()];
+  }
+  return [];
+}
+
+function resolveMinTurnsBeforeTerminal(scenario: any): number {
+  const raw = scenario?.auto_run?.min_turns_before_terminal;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return Math.max(1, Math.min(100, Math.floor(raw)));
+  }
+  return 3;
+}
+
+function finalizeNextSpeakersByGoal(
+  nextSpeakers: string[],
+  goalScore?: number,
+  currentTurn?: number,
+  minTurnsBeforeTerminal: number = 3
+): string[] {
+  if (
+    typeof goalScore === "number" &&
+    (goalScore >= 100 || goalScore <= 0) &&
+    typeof currentTurn === "number" &&
+    currentTurn >= minTurnsBeforeTerminal
+  ) {
+    return [];
+  }
+  return nextSpeakers;
 }
 
 function resolveTimelineOriginMs(scenario: any): number | undefined {
@@ -207,7 +260,7 @@ function buildTimelineActionInstruction(
     `状況が変化しました。あなたは npc:${npcId} です。`,
     `以前のタスクは破棄して、新たな状況に対応してください。`,
     `今ターンの唯一のタスク: ${taskText}`,
-    `必ず applied_directive_id="${directiveId}" を出力に含めること。`,
+    `可能なら applied_directive_id="${directiveId}" を出力に含めてください。`,
   ].join("\n");
 }
 
@@ -231,9 +284,9 @@ function buildTurnTakingInstruction(
   const rotationRule =
     allowed.length <= 1
       ? "候補が1人しかいない場合を除き、同一相手との1対1往復を続けないでください。"
-      : `next_speaker は候補 [${allowed.join(
+      : `next_speakers は候補 [${allowed.join(
           ", "
-        )}] から選び、同一相手との1対1往復を連続させないでください。`;
+        )}] から優先順で最大2人を選び、同一相手との1対1往復を連続させないでください。`;
 
   const recentRule = recentNpcId
     ? `直近の他発話者は ${recentNpcId} です。可能なら別の候補へ会話を回してください。`
@@ -318,6 +371,8 @@ export default async function handler(
     timelineBaseMs = Date.now();
   }
   let cumulativeMs = 0;
+  let emittedTurnCount = 0;
+  const minTurnsBeforeTerminal = resolveMinTurnsBeforeTerminal(scenario);
   // send timeline start event so clients can initialize startAt
   emit({
     type: "timeline_start",
@@ -393,15 +448,23 @@ export default async function handler(
         const allowedPattern = buildSpeakerPatternFromIds(allowedNextSpeakers);
         const nextTurnSchema = createJsonSchema({
           includeDuration: true,
+          includeGoalScore: true,
           speakerPattern: allowedPattern,
           withMeta: true,
-          requireAppliedDirectiveId: actionsForNpc.length > 0,
+          requireAppliedDirectiveId: false,
           appliedDirectiveId: requiredDirectiveId,
         });
 
         // if (structured) {
+        const missionGoal = scenario?.mission?.objective?.goal;
+        const goalInstruction =
+          typeof missionGoal === "string" && missionGoal.trim()
+            ? `任務目標(goal): ${missionGoal}\ngoal_achievement_score_pct はこの goal への到達度を 0-100 の数値で返してください。`
+            : "goal_achievement_score_pct は mission.objective への到達度を 0-100 の数値で返してください。";
+
         const jsonInstruction = `出力は必ずJSONLで、完全なJSON形式で返してください。
         スキーマ:\n${JSON.stringify(nextTurnSchema, null, 2)}
+        ${goalInstruction}
         余計な説明やコードブロックは含めないでください。`;
 
         const timelineActionInstruction = buildTimelineActionInstruction(
@@ -467,7 +530,10 @@ export default async function handler(
 
               let tailingText = "";
               if (nextSpeakerMatch && memberBackend === "gemini") {
-                tailingText = text.replace(/,[\s\S]*next_speaker[\s\S]*.*/g, "");
+                tailingText = text.replace(
+                  /,[\s\S]*next_speakers?[\s\S]*.*/g,
+                  ""
+                );
               }
 
               if (utteranceMatch && !nextSpeakerMatch) {
@@ -503,6 +569,18 @@ export default async function handler(
                 try {
                   const parsed = JSON.parse(extracted.jsonStr);
                   const duration = parseDurationValue(parsed.duration);
+                  const goalScore = parseGoalScoreValue(
+                    parsed.goal_achievement_score_pct
+                  );
+                  const currentTurn = emittedTurnCount + 1;
+                  const resolvedNextSpeakers = finalizeNextSpeakersByGoal(
+                    normalizeNextSpeakers(
+                      parsed.next_speakers ?? parsed.next_speaker
+                    ),
+                    goalScore,
+                    currentTurn,
+                    minTurnsBeforeTerminal
+                  );
                   let durationSeconds = duration ?? undefined;
                   let estimated = false;
                   if (durationSeconds == null) {
@@ -522,8 +600,10 @@ export default async function handler(
                     agentId: id,
                     name: npc.name,
                     utterance: parsed.utterance ?? "",
-                    next_speaker: parsed.next_speaker,
+                    next_speakers: resolvedNextSpeakers,
+                    next_speaker: resolvedNextSpeakers[0],
                     duration: durationSeconds,
+                    goal_achievement_score_pct: goalScore,
                     start_ms: startMs,
                     end_ms: endMs,
                     start_offset_s: startOffsetS,
@@ -531,6 +611,7 @@ export default async function handler(
                   });
 
                   cumulativeMs += durationMs + INTER_TURN_GAP_MS;
+                  emittedTurnCount += 1;
                 } catch (e) {
                   console.error("JSON parse error:", e, extracted.jsonStr);
                 }
@@ -567,6 +648,16 @@ export default async function handler(
             }
 
             const duration = parseDurationValue(parsed.duration);
+            const goalScore = parseGoalScoreValue(
+              parsed.goal_achievement_score_pct
+            );
+            const currentTurn = emittedTurnCount + 1;
+            const resolvedNextSpeakers = finalizeNextSpeakersByGoal(
+              normalizeNextSpeakers(parsed.next_speakers ?? parsed.next_speaker),
+              goalScore,
+              currentTurn,
+              minTurnsBeforeTerminal
+            );
             let durationSeconds = duration ?? undefined;
             let estimated = false;
             if (durationSeconds == null) {
@@ -584,14 +675,17 @@ export default async function handler(
               agentId: id,
               name: npc.name,
               utterance: parsed.utterance ?? "",
-              next_speaker: parsed.next_speaker,
+              next_speakers: resolvedNextSpeakers,
+              next_speaker: resolvedNextSpeakers[0],
               duration: durationSeconds,
+              goal_achievement_score_pct: goalScore,
               start_ms: startMs,
               end_ms: endMs,
               start_offset_s: startOffsetS,
               estimated_duration: estimated,
             });
             cumulativeMs += durationMs + INTER_TURN_GAP_MS;
+            emittedTurnCount += 1;
           }
         } catch (err: any) {
           console.error(`stream error for npc=${id}`, err);

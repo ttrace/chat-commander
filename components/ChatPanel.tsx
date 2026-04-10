@@ -10,6 +10,10 @@ type ChatPanelProps = {
   ollamaModel: string;
   ollamaServerAddress: string;
   streamingEnabled: boolean;
+  autoRunStartToken: number;
+  autoRunStopToken: number;
+  autoRunResetToken: number;
+  onAutoRunFinished?: (reason: string) => void;
   onTimelineEventsTriggered?: (keys: string[]) => void;
   members?: Member[];
   // 必要なら他のpropsを追加
@@ -114,6 +118,7 @@ type TimelineActionItem = {
 };
 
 const INTER_TURN_GAP_MS = 5000;
+const DEFAULT_AUTO_RUN_MAX_TURNS = 30;
 
 function resolveTimelineEvents(
   scenario: any
@@ -194,6 +199,22 @@ function resolveTimelineEvents(
   return resolved;
 }
 
+function resolveAutoRunMaxTurns(scenario: any): number {
+  const raw = scenario?.auto_run?.max_turns;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return Math.max(1, Math.min(500, Math.floor(raw)));
+  }
+  return DEFAULT_AUTO_RUN_MAX_TURNS;
+}
+
+function resolveMinTurnsBeforeTerminal(scenario: any): number {
+  const raw = scenario?.auto_run?.min_turns_before_terminal;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return Math.max(1, Math.min(100, Math.floor(raw)));
+  }
+  return 3;
+}
+
 function resolveEventAtMs(originMs: number, rawTime?: string): number | undefined {
   if (!rawTime) return undefined;
   const s = String(rawTime).trim();
@@ -226,6 +247,10 @@ export default function ChatPanel({
   ollamaModel,
   ollamaServerAddress,
   streamingEnabled,
+  autoRunStartToken,
+  autoRunStopToken,
+  autoRunResetToken,
+  onAutoRunFinished,
   onTimelineEventsTriggered,
   members,
 }: ChatPanelProps) {
@@ -250,8 +275,28 @@ export default function ChatPanel({
   const [isLoading, setIsLoading] = useState(false);
   const [highlightNpcId, setHighlightNpcId] = useState<string | null>(null);
   const [isInputFocused, setIsInputFocused] = useState(false);
+  const autoRunMaxTurns = resolveAutoRunMaxTurns(scenario);
+  const minTurnsBeforeTerminal = resolveMinTurnsBeforeTerminal(scenario);
 
   const runMultiAgentRef = useRef<typeof runMultiAgent | null>(null);
+  const messagesRef = useRef<Message[]>(messages);
+  const isLoadingRef = useRef(false);
+  const runLockRef = useRef(false);
+  const handledAutoRunStartTokenRef = useRef(0);
+  const autoRunActiveRef = useRef(false);
+  const autoTurnCountRef = useRef(0);
+  const autoRunIdRef = useRef<string>("");
+  const autoRunRecordsRef = useRef<
+    Array<{
+      runId: string;
+      backend: Backend;
+      scenarioId?: string;
+      turn: number;
+      score: number;
+      speaker: string;
+      at: number;
+    }>
+  >([]);
   const lastEndAtRef = useRef<number | null>(null); // クライアント側での累積終了時刻（ms）
   const timelineEventsRef = useRef<
     Array<{
@@ -264,17 +309,11 @@ export default function ChatPanel({
   >([]);
   const nextTimelineEventIndexRef = useRef(0);
   const postedTimelineMarkerKeysRef = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    runMultiAgentRef.current = runMultiAgent;
-  }, [runMultiAgent]);
 
-  // Reset client-side accumulated timeline when scenario changes
-  useEffect(() => {
-    console.log('[scenario] changed, resetting lastEndAtRef');
-    lastEndAtRef.current = null;
+  function reinitializeTimelineState(currentScenario: any) {
     postedTimelineMarkerKeysRef.current = new Set();
-    const allEvents = resolveTimelineEvents(scenario);
-    const originMs = resolveTimelineOriginMs(scenario);
+    const allEvents = resolveTimelineEvents(currentScenario);
+    const originMs = resolveTimelineOriginMs(currentScenario);
     const startupEvents =
       typeof originMs === "number"
         ? allEvents.filter((e) => e.atMs < originMs)
@@ -286,9 +325,160 @@ export default function ChatPanel({
 
     timelineEventsRef.current = runtimeEvents;
     nextTimelineEventIndexRef.current = 0;
+    return { startupEvents };
+  }
+
+  useEffect(() => {
+    runMultiAgentRef.current = runMultiAgent;
+  }, [runMultiAgent]);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  useEffect(() => {
+    isLoadingRef.current = isLoading;
+  }, [isLoading]);
+
+  function startAutoRunSession() {
+    autoTurnCountRef.current = 0;
+    autoRunRecordsRef.current = [];
+    autoRunIdRef.current = `${scenario?.id ?? "unknown"}-${backend}-${Date.now()}`;
+    autoRunActiveRef.current = true;
+  }
+
+  function scheduleNpcRun(
+    npcId: string,
+    opts?: {
+      timelineActions?: TimelineActionItem[];
+      additionalContext?: Array<{
+        role: "user" | "system" | "assistant";
+        who?: string;
+        content: string;
+      }>;
+      source?: "manual" | "timeline" | "auto_run";
+    },
+    waitMs: number = 0,
+    retries: number = 12
+  ) {
+    const attempt = () => {
+      if (opts?.source === "auto_run" && !autoRunActiveRef.current) return;
+      if (runLockRef.current || isLoadingRef.current) {
+        if (retries > 0) {
+          setTimeout(() => scheduleNpcRun(npcId, opts, 120, retries - 1), 120);
+        }
+        return;
+      }
+      runMultiAgentRef.current?.([npcId], 1, opts);
+    };
+    setTimeout(attempt, waitMs);
+  }
+
+  function flushAutoRunSession(reason: string) {
+    if (!autoRunActiveRef.current) return;
+    autoRunActiveRef.current = false;
+    onAutoRunFinished?.(reason);
+    const payload = {
+      runId: autoRunIdRef.current,
+      scenarioId: scenario?.id,
+      backend,
+      reason,
+      maxTurns: autoRunMaxTurns,
+      records: autoRunRecordsRef.current,
+      createdAt: new Date().toISOString(),
+    };
+    try {
+      if (typeof window !== "undefined") {
+        const key = "auto_run_goal_score_logs";
+        const prevRaw = window.localStorage.getItem(key);
+        const prev = prevRaw ? JSON.parse(prevRaw) : [];
+        const merged = Array.isArray(prev) ? [...prev, payload] : [payload];
+        window.localStorage.setItem(key, JSON.stringify(merged));
+      }
+    } catch {}
+    setMessages((prev) => [
+      ...prev,
+      {
+        who: "system",
+        text: `自動実行終了: ${reason} (記録件数: ${autoRunRecordsRef.current.length})`,
+      },
+    ]);
+  }
+
+  useEffect(() => {
+    if (!autoRunStartToken) return;
+    if (handledAutoRunStartTokenRef.current === autoRunStartToken) return;
+    handledAutoRunStartTokenRef.current = autoRunStartToken;
+    const latestGoal = [...messagesRef.current]
+      .reverse()
+      .map((m) => m.goalScore)
+      .find((v) => typeof v === "number");
+
+    if (typeof latestGoal === "number" && (latestGoal <= 0 || latestGoal >= 100)) {
+      setMessages((prev) => [
+        ...prev,
+        { who: "system", text: "自動実行を開始できません: 既に終端スコアです。" },
+      ]);
+      onAutoRunFinished?.("terminal_goal");
+      return;
+    }
+
+    const isResetStart =
+      Boolean(autoRunResetToken) && autoRunResetToken === autoRunStartToken;
+    if (isResetStart) {
+      // 再実行時は会話タイムライン基準を巻き戻す
+      lastEndAtRef.current = null;
+      setHighlightNpcId(null);
+      const { startupEvents } = reinitializeTimelineState(scenario);
+      if (startupEvents.length > 0) {
+        // 再試行時は初期導入→第一発話を再構築
+        appendTimelineSystemEvents(startupEvents, { triggerSpeech: true });
+      }
+    }
+
+    startAutoRunSession();
+    const timer = setTimeout(() => {
+      // 開始ボタンで会話を初期化している前提で、先頭話者から自動実行を開始する。
+      if (isLoadingRef.current || runLockRef.current) return;
+      const hasPendingNpc = messagesRef.current.some(
+        (m) => typeof m.who === "string" && m.who.startsWith("npc:") && m.text === ""
+      );
+      if (hasPendingNpc) return;
+      if (isResetStart) return;
+      const fromTimeline = Array.isArray(scenario?.timeline?.events)
+        ? scenario.timeline.events
+            .map((e: any) =>
+              Array.isArray(e?.next)
+                ? e.next.map((v: any) => String(v).trim()).find(Boolean)
+                : typeof e?.next === "string" && e.next.trim()
+                ? e.next.trim()
+                : ""
+            )
+            .find(Boolean)
+        : "";
+      const starterNpcId =
+        highlightNpcId || fromTimeline || (scenario?.members?.[0]?.id ?? "");
+      if (starterNpcId) scheduleNpcRun(starterNpcId, { source: "auto_run" });
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [autoRunStartToken, autoRunResetToken, scenario, backend]);
+
+  useEffect(() => {
+    if (!autoRunStopToken) return;
+    if (autoRunActiveRef.current) {
+      flushAutoRunSession("manual_stop");
+    }
+  }, [autoRunStopToken]);
+
+  // Reset client-side accumulated timeline when scenario changes
+  useEffect(() => {
+    console.log('[scenario] changed, resetting lastEndAtRef');
+    lastEndAtRef.current = null;
+    const { startupEvents } = reinitializeTimelineState(scenario);
 
     if (startupEvents.length > 0) {
-      appendTimelineSystemEvents(startupEvents, { triggerSpeech: false });
+      // シナリオ選択時は、初期導入に続く第一発話を1回だけ自動で開始する
+      appendTimelineSystemEvents(startupEvents, { triggerSpeech: true });
     }
   }, [scenario?.id]);
 
@@ -346,8 +536,19 @@ export default function ChatPanel({
   async function runMultiAgent(
     selectedNpcIds: string[],
     rounds = 1,
-    opts?: { timelineActions?: TimelineActionItem[] }
+    opts?: {
+      timelineActions?: TimelineActionItem[];
+      additionalContext?: Array<{
+        role: "user" | "system" | "assistant";
+        who?: string;
+        content: string;
+      }>;
+      source?: "manual" | "timeline" | "auto_run";
+    }
   ) {
+    if (opts?.source === "auto_run" && !autoRunActiveRef.current) return;
+    if (runLockRef.current || isLoadingRef.current) return;
+    runLockRef.current = true;
     setMessages((prev) => {
       const toAdd = selectedNpcIds
         .map((id) => {
@@ -367,7 +568,8 @@ export default function ChatPanel({
       return [...prev, ...toAdd];
     });
 
-    const messagesArray = messages.map((m) => {
+    const baseMessages = messagesRef.current;
+    const messagesArray = baseMessages.map((m) => {
       if (m.who === "system") {
         return {
           role: "system",
@@ -406,13 +608,17 @@ export default function ChatPanel({
         };
       }
     });
+    const contextWithAdditional = [
+      ...messagesArray,
+      ...(opts?.additionalContext ?? []),
+    ];
 
     setIsLoading(true);
     try {
       const payload = {
         npcIds: selectedNpcIds,
         rounds,
-        context: messagesArray,
+        context: contextWithAdditional,
         backend,
         ollamaEndpoint: backend === "ollama" ? ollamaServerAddress : undefined,
         streamingEnabled,
@@ -481,8 +687,18 @@ export default function ChatPanel({
           who = "assistant";
         } else if (evt.type === "structured" && evt.utterance != null) {
           const finalUtterance = evt.utterance;
+          const nextCandidates = Array.isArray(evt.next_speakers)
+            ? evt.next_speakers.map((v: any) => String(v || "").trim()).filter(Boolean)
+            : typeof evt.next_speaker === "string" && evt.next_speaker.trim()
+            ? [evt.next_speaker.trim()]
+            : [];
+          const primaryNext = nextCandidates[0];
           let durationSeconds: number | undefined =
             typeof evt.duration === "number" ? evt.duration : undefined;
+          const goalScore =
+            typeof evt.goal_achievement_score_pct === "number"
+              ? evt.goal_achievement_score_pct
+              : undefined;
           if (durationSeconds == null) {
             const plain = String(finalUtterance ?? "").replace(/\s+/g, "");
             durationSeconds = Math.max(1, Math.round(plain.length / 6));
@@ -493,12 +709,12 @@ export default function ChatPanel({
             (typeof evt.start_ms === "number" ? evt.start_ms : Date.now());
           const computedEndAt = computedStartAt + durationMs;
 
-          if (evt.next_speaker === "player") {
+          if (primaryNext === "player") {
             who = "system";
             setHighlightNpcId(null);
-          } else if (evt.next_speaker) {
+          } else if (primaryNext) {
             who = `npc:${evt.agentId}`;
-            setHighlightNpcId(evt.next_speaker);
+            setHighlightNpcId(primaryNext);
           } else {
             // next_speaker が欠落していても発話自体は表示し、無音失敗を避ける
             who = `npc:${evt.agentId}`;
@@ -516,6 +732,7 @@ export default function ChatPanel({
                   ...copy[idx],
                   text: finalUtterance,
                   duration: durationSeconds ?? copy[idx].duration,
+                  goalScore: goalScore ?? copy[idx].goalScore,
                   startAt: computedStartAt,
                   endAt: computedEndAt,
                 };
@@ -527,13 +744,50 @@ export default function ChatPanel({
                   who: who as Message["who"],
                   text: finalUtterance,
                   duration: durationSeconds,
+                  goalScore,
                   startAt: computedStartAt,
                   endAt: computedEndAt,
                 },
               ];
             });
             lastEndAtRef.current = computedEndAt + INTER_TURN_GAP_MS;
-            postDueTimelineEvents(computedEndAt + INTER_TURN_GAP_MS);
+            const timelineTriggeredSpeech = postDueTimelineEvents(
+              computedEndAt + INTER_TURN_GAP_MS
+            );
+
+            if (autoRunActiveRef.current) {
+              autoTurnCountRef.current += 1;
+              if (typeof goalScore === "number") {
+                autoRunRecordsRef.current.push({
+                  runId: autoRunIdRef.current,
+                  backend,
+                  scenarioId: scenario?.id,
+                  turn: autoTurnCountRef.current,
+                  score: goalScore,
+                  speaker: String(evt?.agentId ?? ""),
+                  at: computedEndAt,
+                });
+              }
+
+              const isTerminalGoal =
+                typeof goalScore === "number" &&
+                (goalScore <= 0 || goalScore >= 100) &&
+                autoTurnCountRef.current >= minTurnsBeforeTerminal;
+              const isTurnLimit = autoTurnCountRef.current >= autoRunMaxTurns;
+              const hasNextNpc = Boolean(primaryNext && primaryNext !== "player");
+
+              if (isTerminalGoal) {
+                flushAutoRunSession(`terminal_goal(${Math.round(goalScore ?? 0)}%)`);
+              } else if (isTurnLimit) {
+                flushAutoRunSession("max_turns_reached");
+              } else if (timelineTriggeredSpeech) {
+                // system介入で実際に next 話者が起動された場合のみ、その切替を優先する
+              } else if (!hasNextNpc) {
+                flushAutoRunSession("no_next_speaker");
+              } else {
+                scheduleNpcRun(primaryNext, { source: "auto_run" }, 300);
+              }
+            }
           }
           return;
         }
@@ -580,10 +834,12 @@ export default function ChatPanel({
         { who: "system", text: "通信でエラーが発生しました。" },
       ]);
       setIsLoading(false);
+    } finally {
+      runLockRef.current = false;
     }
   }
 
-  function postDueTimelineEvents(untilMs: number) {
+  function postDueTimelineEvents(untilMs: number): boolean {
     const all = timelineEventsRef.current;
     let idx = nextTimelineEventIndexRef.current;
     const due: Array<{
@@ -600,10 +856,10 @@ export default function ChatPanel({
       }
       idx += 1;
     }
-    if (due.length === 0) return;
+    if (due.length === 0) return false;
 
     nextTimelineEventIndexRef.current = idx;
-    appendTimelineSystemEvents(due, { triggerSpeech: true });
+    return appendTimelineSystemEvents(due, { triggerSpeech: true });
   }
 
   function appendTimelineSystemEvents(
@@ -615,8 +871,8 @@ export default function ChatPanel({
       actions: TimelineActionItem[];
     }>,
     opts?: { triggerSpeech?: boolean }
-  ) {
-    if (events.length === 0) return;
+  ): boolean {
+    if (events.length === 0) return false;
     for (const e of events) postedTimelineMarkerKeysRef.current.add(e.markerKey);
     onTimelineEventsTriggered?.(events.map((d) => d.markerKey));
     setMessages((prev) => [
@@ -627,6 +883,7 @@ export default function ChatPanel({
       })),
     ]);
 
+    let triggeredAnySpeech = false;
     if (opts?.triggerSpeech) {
       const uniqueNpcIds: string[] = [];
       const actionMap: Record<string, TimelineActionItem[]> = {};
@@ -644,13 +901,19 @@ export default function ChatPanel({
         }
       }
       for (const id of uniqueNpcIds) {
-        setTimeout(() => {
-          runMultiAgentRef.current?.([id], 1, {
-            timelineActions: actionMap[id] ?? [],
-          });
-        }, 0);
+        triggeredAnySpeech = true;
+        scheduleNpcRun(id, {
+          timelineActions: actionMap[id] ?? [],
+          additionalContext: events.map((d) => ({
+            role: "user" as const,
+            who: "master",
+            content: `${new Date(d.atMs).toLocaleTimeString()} ${d.text}`,
+          })),
+          source: autoRunActiveRef.current ? "auto_run" : "timeline",
+        });
       }
     }
+    return triggeredAnySpeech;
   }
 
   useEffect(() => {
@@ -713,12 +976,27 @@ export default function ChatPanel({
               ) : (
                 <>
                   <div>{m.text}</div>
-                  {typeof m.duration === 'number' && (
+                  {(typeof m.duration === 'number' ||
+                    typeof m.endAt === 'number' ||
+                    typeof m.goalScore === 'number') && (
                     <div className="text-xs text-gray-500 mt-1">
-                      (発話時間: {m.duration}s
+                      (
+                      {typeof m.duration === 'number' && (
+                        <>発話時間: {m.duration}s</>
+                      )}
                       {typeof m.endAt === 'number' && (
                         <>
-                          , 終了: {new Date(m.endAt).toLocaleTimeString()}
+                          {typeof m.duration === 'number' ? ", " : ""}
+                          終了: {new Date(m.endAt).toLocaleTimeString()}
+                        </>
+                      )}
+                      {typeof m.goalScore === 'number' && (
+                        <>
+                          {typeof m.duration === 'number' ||
+                          typeof m.endAt === 'number'
+                            ? ", "
+                            : ""}
+                          任務到達度: {Math.round(m.goalScore)}%
                         </>
                       )}
                       )

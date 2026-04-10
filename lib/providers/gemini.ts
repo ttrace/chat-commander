@@ -14,6 +14,8 @@ const GEMINI_FALLBACK_MODELS = [
   "gemini-2.5-pro",
   "gemini-2.5-flash",
 ];
+const NETWORK_RETRY_COUNT = 2;
+const NETWORK_RETRY_BASE_MS = 400;
 
 function isModelNotFoundError(err: any): boolean {
   const msg =
@@ -23,6 +25,22 @@ function isModelNotFoundError(err: any): boolean {
     " " +
     String(err?.error?.message ?? "");
   return /404|NOT_FOUND|is not found/i.test(msg);
+}
+
+function isTransientNetworkError(err: any): boolean {
+  const msg =
+    String(err?.message ?? "") +
+    " " +
+    String(err?.cause?.message ?? "") +
+    " " +
+    String(err?.cause ?? "");
+  return /fetch failed|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|network/i.test(
+    msg
+  );
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function generateWithFallback<T>(
@@ -35,11 +53,17 @@ async function generateWithFallback<T>(
 
   let lastErr: any;
   for (const candidate of models) {
-    try {
-      return await run(candidate);
-    } catch (err: any) {
-      lastErr = err;
-      if (!isModelNotFoundError(err)) throw err;
+    for (let attempt = 0; attempt <= NETWORK_RETRY_COUNT; attempt++) {
+      try {
+        return await run(candidate);
+      } catch (err: any) {
+        lastErr = err;
+        if (isModelNotFoundError(err)) break; // 次の候補モデルへ
+        if (!isTransientNetworkError(err)) throw err;
+        if (attempt >= NETWORK_RETRY_COUNT) break;
+        const waitMs = NETWORK_RETRY_BASE_MS * (attempt + 1);
+        await sleep(waitMs);
+      }
     }
   }
   throw lastErr;

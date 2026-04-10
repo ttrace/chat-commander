@@ -19,10 +19,28 @@ export default function Home() {
   const [ollamaModel, setOllamaModel] = useState("ollama:latest");
   const [ollamaServerAddress, setOllamaServerAddress] = useState("http://localhost:11434");
   const [streamingEnabled, setStreamingEnabled] = useState(true);
+  const [autoRunRunning, setAutoRunRunning] = useState(false);
+  const [autoRunStartToken, setAutoRunStartToken] = useState(0);
+  const [autoRunStopToken, setAutoRunStopToken] = useState(0);
+  const [autoRunResetToken, setAutoRunResetToken] = useState(0);
+  const [autoRunNeedsResetOnStart, setAutoRunNeedsResetOnStart] = useState(false);
   const [triggeredTimelineEventKeys, setTriggeredTimelineEventKeys] = useState<string[]>([]);
 
   //テーマ
   const [theme, setTheme] = useState<string>("default");
+
+  const seedInitialMessages = (json: Scenario): Message[] => {
+    const initialGoalScoreRaw = (json as any)?.mission?.objective?.initial_goal_achievement_score_pct;
+    const initialGoalScore =
+      typeof initialGoalScoreRaw === "number" && Number.isFinite(initialGoalScoreRaw)
+        ? Math.max(0, Math.min(100, initialGoalScoreRaw))
+        : undefined;
+    return (json.initialMessages ?? []).map((m) =>
+      typeof initialGoalScore === "number" && typeof m.goalScore !== "number"
+        ? { ...m, goalScore: initialGoalScore }
+        : m
+    );
+  };
 
   // シナリオ変更時のデータ取得
   useEffect(() => {
@@ -30,9 +48,10 @@ export default function Home() {
     fetch(`/scenarios/${scenarioId}/scenario.json`)
       .then((res) => (res.ok ? res.json() : Promise.reject(res.statusText)))
       .then((json: Scenario) => {
+        const seededInitialMessages = seedInitialMessages(json);
         setScenario(json);
         setMembers(json.members ?? []);
-        setMessages(json.initialMessages ?? []);
+        setMessages(seededInitialMessages);
         setTriggeredTimelineEventKeys([]);
       })
       .catch(() => {
@@ -62,6 +81,25 @@ export default function Home() {
             setOllamaServerAddress={setOllamaServerAddress}
             streamingEnabled={streamingEnabled}
             setStreamingEnabled={setStreamingEnabled}
+            autoRunRunning={autoRunRunning}
+            onToggleAutoRun={() => {
+              if (autoRunRunning) {
+                setAutoRunRunning(false);
+                setAutoRunStopToken(Date.now());
+                return;
+              }
+              const token = Date.now();
+              if (scenario && autoRunNeedsResetOnStart) {
+                setMessages(seedInitialMessages(scenario));
+                setTriggeredTimelineEventKeys([]);
+                setAutoRunResetToken(token);
+              } else {
+                // 再開時は reset 扱いにしない
+                setAutoRunResetToken(0);
+              }
+              setAutoRunRunning(true);
+              setAutoRunStartToken(token);
+            }}
             triggeredTimelineEventKeys={triggeredTimelineEventKeys}
           />
         </div>
@@ -75,6 +113,13 @@ export default function Home() {
             ollamaModel={ollamaModel} // 追加: ChatPanelへ渡す
             ollamaServerAddress={ollamaServerAddress}
             streamingEnabled={streamingEnabled}
+            autoRunStartToken={autoRunStartToken}
+            autoRunStopToken={autoRunStopToken}
+            autoRunResetToken={autoRunResetToken}
+            onAutoRunFinished={(reason) => {
+              setAutoRunRunning(false);
+              setAutoRunNeedsResetOnStart(reason !== "manual_stop");
+            }}
             onTimelineEventsTriggered={(keys) =>
               setTriggeredTimelineEventKeys((prev) => {
                 const merged = new Set(prev);

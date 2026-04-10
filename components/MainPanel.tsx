@@ -43,6 +43,8 @@ type MainPanelProps = {
   setOllamaServerAddress: (address: string) => void;
   streamingEnabled: boolean;
   setStreamingEnabled: (enabled: boolean) => void;
+  autoRunRunning: boolean;
+  onToggleAutoRun: () => void;
   triggeredTimelineEventKeys: string[];
 };
 
@@ -63,9 +65,98 @@ export default function MainPanel({
   setOllamaServerAddress,
   streamingEnabled,
   setStreamingEnabled,
+  autoRunRunning,
+  onToggleAutoRun,
   triggeredTimelineEventKeys,
 }: MainPanelProps) {
   const [scenarioList, setScenarioList] = useState<ScenarioListItem[]>([]);
+
+  const downloadAutoRunCsv = useCallback(() => {
+    try {
+      const key = "auto_run_goal_score_logs";
+      const raw = window.localStorage.getItem(key);
+      const runs = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(runs) || runs.length === 0) {
+        alert("自動実行ログがありません。");
+        return;
+      }
+
+      const header = [
+        "run_id",
+        "scenario_id",
+        "backend",
+        "reason",
+        "turn",
+        "score",
+        "speaker",
+        "at",
+        "created_at",
+      ];
+      const escapeCsv = (v: unknown) => {
+        const s = String(v ?? "");
+        if (/[",\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+        return s;
+      };
+
+      const rows: string[] = [header.join(",")];
+      for (const run of runs) {
+        const records = Array.isArray(run?.records) ? run.records : [];
+        if (records.length === 0) {
+          rows.push(
+            [
+              run?.runId,
+              run?.scenarioId,
+              run?.backend,
+              run?.reason,
+              "",
+              "",
+              "",
+              "",
+              run?.createdAt,
+            ]
+              .map(escapeCsv)
+              .join(",")
+          );
+          continue;
+        }
+        for (const rec of records) {
+          rows.push(
+            [
+              run?.runId,
+              run?.scenarioId,
+              run?.backend,
+              run?.reason,
+              rec?.turn,
+              rec?.score,
+              rec?.speaker,
+              rec?.at ? new Date(rec.at).toISOString() : "",
+              run?.createdAt,
+            ]
+              .map(escapeCsv)
+              .join(",")
+          );
+        }
+      }
+
+      const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `auto_run_goal_scores_${new Date()
+        .toISOString()
+        .replace(/[:.]/g, "-")}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      alert("CSV出力に失敗しました。");
+    }
+  }, []);
+
+  const toggleAutoRun = useCallback(() => {
+    onToggleAutoRun();
+  }, [onToggleAutoRun]);
 
   useEffect(() => {
     fetch("/api/scenario-list")
@@ -182,6 +273,29 @@ export default function MainPanel({
             {/* 必要に応じて追加 */}
           </select>
         </div>
+        <button
+          className="border px-2 py-1 rounded ml-2 text-sm"
+          onClick={toggleAutoRun}
+          title={
+            autoRunRunning
+              ? "自動実行を停止"
+              : "会話を最初からリセットして自動実行を開始（ログは追記）"
+          }
+        >
+          {autoRunRunning ? "自動実行停止" : "自動実行開始"}
+        </button>
+        <button
+          className="border px-2 py-1 rounded ml-2 text-sm"
+          onClick={downloadAutoRunCsv}
+        >
+          CSVダウンロード
+        </button>
+        <button
+          className="border px-2 py-1 rounded ml-2 text-sm"
+          onClick={() => window.open("/auto-run-logs", "_blank")}
+        >
+          グラフ表示
+        </button>
       </div>
 
       {/* 会議詳細 折りたたみセクション群 */}

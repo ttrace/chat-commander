@@ -7,6 +7,7 @@ export type Message = {
   backend?: Backend;
   model?: string;
   duration?: number; // 追加: 発言にかかる想定時間（秒）
+  goalScore?: number; // 追加: 任務到達度（%）
   startAt?: number; // ms since epoch
   endAt?: number;   // ms since epoch
 };
