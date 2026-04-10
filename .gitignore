@@ -15,3 +15,5 @@ tsconfig.tsbuildinfo
 !public/scenarios/trolley_case_v1/** */
 !public/scenarios/devating/
 !public/scenarios/devating/** */
+!public/scenarios/op-eye-in-the-sky-follow/
+!public/scenarios/op-eye-in-the-sky-follow/**

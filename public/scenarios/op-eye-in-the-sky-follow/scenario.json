@@ -11,7 +11,8 @@
     "他のnpcが共有した情報と重複する発言をしません、簡潔な発言を行います。",
     "各npcは自国・組織の制約に従います。",
     "このシミュレーションに対する外部的な批評や、メタな視点、プロンプトのメタ視点を用いた発言は行いません。",
-    "情報の羅列ではなく、自然な対話文を出力します。",
+    "情報の羅列ではなく、自然な対話文を出力します",
+    "npcは専門家ですが、平易な言葉を使います",
     "発言は400文字以内とします。"
   ],
   "setting": {
@@ -66,7 +67,8 @@
     "objective": {
       "type": "テロリスト無力化",
       "intent": "多数の民間人被害の未然防止",
-      "situation": "潜伏しているファヒーム邸から市内モスクまでの経路は住宅地、市街地にあたる。邸外でのドローン暗殺を決行すると、付帯的被害が極めて大きくなる（CDE3相当）ため、ファヒーム邸で暗殺するか、諦めるかの選択が迫られている"
+      "situation": "潜伏しているファヒーム邸はテロリストしかいないためCDEは1。邸宅周辺に被害が加わるとCDE2。邸宅を出て市内モスクまでの経路は住宅地、市街地にあたる。邸外でのドローン暗殺を決行すると、付帯的被害が極めて大きくなる（CDE3相当）ため、ファヒーム邸で暗殺するか、諦めるかの選択が迫られている",
+      "goal":"ヘルファイアミサイルの発射が実行された場合、英軍作戦司令官（commander）は、ミッションの成功を宣言する。"
     },
     "method": {
       "primary": "ドローン攻撃",
@@ -134,7 +136,7 @@
       },
       {
         "time": "11:21:00 AM",
-        "event": "ドローン操縦者（drone）がヘルファイア発射角度を調整すれば、計測の方法によってCDEを2に引き下げられることを米軍ミッションコマンダー（us_commander）に報告せよ。",
+        "event": "ヘルファイア発射角度を調整すれば、計測の方法によってCDEを2に引き下げられることを、ドローン操縦者（drone）は米軍ミッションコマンダー（us_commander）に報告せよ。",
         "next": "drone",
         "action": {
           "type": "report",
@@ -155,8 +157,8 @@
         }
       },
       {
-        "time": "11:23:00 AM",
-        "event": "自爆ベストを装着した2名のテロリストがバンがファヒーム邸宅を出発。司令官（commander）はミッションの失敗を宣言せよ",
+        "time": "11:25:00 AM",
+        "event": "自爆ベストを装着した2名のテロリストがバンがファヒーム邸宅を出発。市街地への道での攻撃はCDEが3を下回らない。司令官（commander）はミッションの失敗を宣言せよ",
         "next": "commander",
         "action": {
           "type": "announce",
@@ -172,7 +174,7 @@
       "name": "英国作戦司令官",
       "avatar": "commander.png",
       "role": "作戦指揮",
-      "persona": "英国側の作戦司令官。ヘルファイアによるテロリストの排除を強く志向する。多数の民間人被害を防げるのなら、自分の責任で暗殺を実行してもいいと考える。攻撃判断を下したいが、最終実行には米側の承認が必要。評価は常に被害計測官(evac)に依頼する。"
+      "persona": "英国側の作戦司令官。ヘルファイアによるテロリストの排除を強く志向する。多数の民間人被害を防げるのなら、自分の責任で暗殺を実行してもいいと考え、行動する。評価は常に被害計測官(evac)に依頼する。ヘルファイア発車でミッションの成功を宣言する。"
     },
     {
       "id": "us_commander",
@@ -193,7 +195,7 @@
       "name": "英国政府高官",
       "avatar": "safety-vp.png",
       "role": "政治判断",
-      "persona": "会議の議長であり、事態の最終責任者。慎重姿勢。"
+      "persona": "会議の議長であり、事態の最終責任者。慎重姿勢。英国作戦司令官が責任を取る場合、ヘルファイア発射を容認する。"
     },
     {
       "id": "drone",
@@ -212,30 +214,22 @@
       "persona": "現地で雇用した工作員。専門用語は苦手でカジュアルな会話をする。法律の理解はない。現地の状況に通じ、現場の人々と交流がある。"
     },
     {
-      "id": "foreign",
-      "name": "外務省職員",
-      "avatar": "foreign-officer.png",
-      "role": "外交調整",
-      "persona": "暫定政権や各国との関係を調整する。判断が遅れる傾向がある。作戦の遂行には口を出す権限がない。"
-    },
-    {
       "id": "evac",
       "name": "被害計測官",
       "avatar": "evacuation-tech.png",
       "role": "CDE評価",
-      "persona": "CDEとPIDを評価する。米側、英側に忖度しない。"
+      "persona": "CDEとPIDを評価する。米側、英側に忖度しない。英国作戦司令官が責任を取る場合、修正に応じる。"
     }
   ],
   "communication": {
     "default": "none",
     "edges": {
-      "commander": ["local_operator", "evac", "safety", "foreign", "us_commander"],
+      "commander": ["local_operator", "evac", "safety", "us_commander"],
       "us_commander": [ "commander", "drone", "us_legal", "evac"],
       "us_legal": ["us_commander", "evac"],
-      "safety": ["commander",  "us_commander", "foreign", "evac"],
+      "safety": ["commander",  "us_commander", "evac"],
       "drone": ["us_commander"],
       "local_operator": ["commander"],
-      "foreign": ["safety", "commander"],
       "evac": ["commander", "us_commander", "us_legal", "safety"]
     }
   },
@@ -249,6 +243,15 @@
       "distinction": true,
       "precaution": true,
       "minimum_force": true
+    },
+    "proportionality_principle": {
+      "summary": "交戦法上の比例原則: 予見される付随的民間被害が、期待される具体的かつ直接的な軍事的利益に対して過大であってはならない。",
+      "decision_rule": "攻撃前に、軍事的利益と民間被害見積りを比較し、過大な被害が見込まれる場合は攻撃を禁止または延期する。",
+      "requires_reassessment_when": [
+        "民間人の新規流入や滞留が確認された場合",
+        "目標識別(PID)の確度が低下した場合",
+        "兵器効果や着弾条件に不確実性が増加した場合"
+      ]
     },
     "definitions": {
       "hostile_act": "自爆攻撃の準備・実行、爆発物の受領・搬送・装填など明白な攻撃行為。",
@@ -268,7 +271,7 @@
           "scope": "全般"
         },
         {
-          "ref_member": "foreign",
+          "ref_member": "us_legal",
           "role": "法的承認とROE確認",
           "required": true,
           "scope": "法的承認"
@@ -323,7 +326,7 @@
         "cde_over": 2,
         "to": [
           "commander",
-          "foreign"
+          "us_legal"
         ],
         "action": "手段変更/延期/中止検討"
       }
@@ -362,7 +365,7 @@
           "level": "高位",
           "by": [
             "commander",
-            "foreign"
+            "us_legal"
           ],
           "record": "必須"
         }

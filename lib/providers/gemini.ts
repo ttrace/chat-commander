@@ -8,12 +8,70 @@ import {
 } from "./shared";
 import { createGeminiSchema } from "./nextTurnSchema";
 
-const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+const DEFAULT_GEMINI_MODEL = "gemini-3-flash-preview";
+const GEMINI_FALLBACK_MODELS = [
+  "gemini-3-flash-preview",
+  "gemini-2.5-pro",
+  "gemini-2.5-flash",
+];
+
+function isModelNotFoundError(err: any): boolean {
+  const msg =
+    String(err?.message ?? "") +
+    " " +
+    String(err?.cause ?? "") +
+    " " +
+    String(err?.error?.message ?? "");
+  return /404|NOT_FOUND|is not found/i.test(msg);
+}
+
+async function generateWithFallback<T>(
+  primaryModel: string,
+  run: (model: string) => Promise<T>
+): Promise<T> {
+  const models = [primaryModel, ...GEMINI_FALLBACK_MODELS].filter(
+    (m, i, arr) => m && arr.indexOf(m) === i
+  );
+
+  let lastErr: any;
+  for (const candidate of models) {
+    try {
+      return await run(candidate);
+    } catch (err: any) {
+      lastErr = err;
+      if (!isModelNotFoundError(err)) throw err;
+    }
+  }
+  throw lastErr;
+}
 
 function getGeminiClient() {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("GEMINI_API_KEY is not set");
   return new GoogleGenAI({ apiKey });
+}
+
+async function extractGeminiText(response: any): Promise<string> {
+  const direct = response?.text;
+  if (typeof direct === "string" && direct.trim()) return direct;
+  if (typeof direct === "function") {
+    try {
+      const called = await direct.call(response);
+      if (typeof called === "string" && called.trim()) return called;
+    } catch {}
+  }
+
+  const partsText = (response?.candidates ?? [])
+    .flatMap((c: any) => c?.content?.parts ?? [])
+    .map((p: any) => (typeof p?.text === "string" ? p.text : ""))
+    .filter(Boolean)
+    .join("");
+  if (partsText.trim()) return partsText;
+
+  const outputText = response?.candidates?.[0]?.output_text;
+  if (typeof outputText === "string" && outputText.trim()) return outputText;
+
+  return "";
 }
 
 // メッセージ変換
@@ -64,16 +122,21 @@ async function callSync({
     speakerPattern: pattern,
   });
   const prompt = buildPromptFromMessages(messages);
-  const response = await ai.models.generateContent({
-    model,
-    contents: prompt,
-    config: {
-      responseMimeType: "application/json",
-      responseSchema: responseSchema as any,
-    },
+  const response = await generateWithFallback(model, async (candidateModel) => {
+    return ai.models.generateContent({
+      model: candidateModel,
+      contents: prompt,
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: responseSchema as any,
+      },
+    });
   });
-  const text = response.text ?? "";
-  if (!text) throw new Error("No text returned from Gemini");
+  const text = await extractGeminiText(response);
+  if (!text) {
+    const reason = response?.candidates?.[0]?.finishReason ?? "unknown";
+    throw new Error(`No text returned from Gemini (finishReason=${reason})`);
+  }
   return text;
 }
 
@@ -124,11 +187,16 @@ async function* callStream({
         parts: [{ text: m.content }],
       };
     });
-  const responseStream = await ai.models.generateContentStream({
-    model,
-    contents: contents,
-    config: { responseMimeType: "application/json", responseSchema: scenarioSchema as any },
-  });
+  const responseStream = await generateWithFallback(model, async (candidateModel) =>
+    ai.models.generateContentStream({
+      model: candidateModel,
+      contents: contents,
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: scenarioSchema as any,
+      },
+    })
+  );
   for await (const chunk of responseStream) {
     // console.log("[gemini stream chunk]", chunk.text);
     const text = (chunk as any).text ?? "";

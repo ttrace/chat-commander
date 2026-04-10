@@ -100,6 +100,7 @@ type TimelineEventItem = {
   event?: string;
   next?: string | string[];
   action?: TimelineActionItem | TimelineActionItem[];
+  directive_id?: string;
 };
 
 type TimelineActionItem = {
@@ -108,6 +109,8 @@ type TimelineActionItem = {
   to?: string;
   content?: string;
   instruction?: string;
+  eventText?: string;
+  directiveId?: string;
 };
 
 const INTER_TURN_GAP_MS = 5000;
@@ -133,6 +136,10 @@ function resolveTimelineEvents(
       const atMs = resolveEventAtMs(originMs, t.time);
       const text = String(t.event ?? "").trim();
       const markerKey = `${idx}:${String(t.time ?? "")}:${String(t.event ?? "")}`;
+      const directiveId =
+        typeof t.directive_id === "string" && t.directive_id.trim()
+          ? t.directive_id.trim()
+          : `timeline-${idx + 1}`;
       const nextNpcIds = Array.isArray(t.next)
         ? t.next.map((v) => String(v).trim()).filter(Boolean)
         : typeof t.next === "string" && t.next.trim()
@@ -167,6 +174,7 @@ function resolveTimelineEvents(
               typeof a.instruction === "string" && a.instruction.trim()
                 ? a.instruction.trim()
                 : undefined,
+            directiveId,
           } satisfies TimelineActionItem;
         })
         .filter((a) => typeof a.actor === "string" && a.actor.length > 0);
@@ -352,7 +360,7 @@ export default function ChatPanel({
               backend === "ollama"
                 ? ollamaModel
                 : backend === "gemini"
-                ? "gemini-2.5-flash"
+                ? "gemini-3-flash-preview"
                 : undefined,
           } as Message;
         })
@@ -412,7 +420,7 @@ export default function ChatPanel({
           backend === "ollama"
             ? ollamaModel
             : backend === "gemini"
-            ? "gemini-2.5-flash"
+            ? "gemini-3-flash-preview"
             : undefined,
         structured: true,
         scenario,
@@ -420,10 +428,11 @@ export default function ChatPanel({
       };
 
       const handleEvent = (evt: any) => {
-        if (evt.error) {
+        if (evt.type === "error" || evt.error) {
+          const message = evt?.message || evt?.error || "不明なエラー";
           setMessages((prev) => [
             ...prev,
-            { who: "system", text: `エラー: ${evt.error}` },
+            { who: "system", text: `エラー: ${message}` },
           ]);
           setIsLoading(false);
           return;
@@ -470,11 +479,7 @@ export default function ChatPanel({
         ) {
           delta = evt.message.content;
           who = "assistant";
-        } else if (
-          evt.type === "structured" &&
-          evt.utterance != null &&
-          evt.next_speaker
-        ) {
+        } else if (evt.type === "structured" && evt.utterance != null) {
           const finalUtterance = evt.utterance;
           let durationSeconds: number | undefined =
             typeof evt.duration === "number" ? evt.duration : undefined;
@@ -491,9 +496,13 @@ export default function ChatPanel({
           if (evt.next_speaker === "player") {
             who = "system";
             setHighlightNpcId(null);
-          } else {
+          } else if (evt.next_speaker) {
             who = `npc:${evt.agentId}`;
             setHighlightNpcId(evt.next_speaker);
+          } else {
+            // next_speaker が欠落していても発話自体は表示し、無音失敗を避ける
+            who = `npc:${evt.agentId}`;
+            setHighlightNpcId(null);
           }
 
           if (who) {
@@ -628,7 +637,10 @@ export default function ChatPanel({
         for (const action of e.actions) {
           if (!action.actor) continue;
           if (!actionMap[action.actor]) actionMap[action.actor] = [];
-          actionMap[action.actor].push(action);
+          actionMap[action.actor].push({
+            ...action,
+            eventText: e.text,
+          });
         }
       }
       for (const id of uniqueNpcIds) {

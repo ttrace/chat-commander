@@ -8,13 +8,21 @@ type NextTurnSchemaOptions = {
   speakerPattern?: string;
   includeDuration?: boolean;
   withMeta?: boolean;
+  requireAppliedDirectiveId?: boolean;
+  appliedDirectiveId?: string;
 };
+
+function escapeRegex(str: string) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 
 export function createJsonSchema(options: NextTurnSchemaOptions = {}) {
   const {
     speakerPattern,
     includeDuration = true,
     withMeta = false,
+    requireAppliedDirectiveId = false,
+    appliedDirectiveId,
   } = options;
 
   const required = ["utterance", "next_speaker"];
@@ -35,6 +43,16 @@ export function createJsonSchema(options: NextTurnSchemaOptions = {}) {
     properties.duration = {
       type: "string",
       description: DURATION_DESCRIPTION,
+    };
+  }
+
+  if (requireAppliedDirectiveId) {
+    const escapedDirectiveId = escapeRegex(appliedDirectiveId || "42");
+    required.push("applied_directive_id");
+    properties.applied_directive_id = {
+      type: "string",
+      description: "適用した上位指示のID。例: 42",
+      pattern: `^${escapedDirectiveId}$`,
     };
   }
 
@@ -66,7 +84,12 @@ export function createGeminiSchema(
   geminiType: { OBJECT: unknown; STRING: unknown },
   options: Omit<NextTurnSchemaOptions, "withMeta"> = {}
 ) {
-  const { speakerPattern, includeDuration = true } = options;
+  const {
+    speakerPattern,
+    includeDuration = true,
+    requireAppliedDirectiveId = false,
+    appliedDirectiveId,
+  } = options;
   const required = ["utterance", "next_speaker"];
   const properties: Record<string, any> = {
     utterance: {
@@ -85,6 +108,16 @@ export function createGeminiSchema(
     properties.duration = {
       type: geminiType.STRING,
       description: DURATION_DESCRIPTION,
+    };
+  }
+
+  if (requireAppliedDirectiveId) {
+    const escapedDirectiveId = escapeRegex(appliedDirectiveId || "42");
+    required.push("applied_directive_id");
+    properties.applied_directive_id = {
+      type: geminiType.STRING,
+      description: "適用した上位指示のID。例: 42",
+      pattern: `^${escapedDirectiveId}$`,
     };
   }
 

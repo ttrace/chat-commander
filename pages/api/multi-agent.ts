@@ -152,6 +152,8 @@ type TimelineAction = {
   to?: string;
   content?: string;
   instruction?: string;
+  eventText?: string;
+  directiveId?: string;
 };
 
 function resolveTimelineActionsForNpc(
@@ -168,6 +170,10 @@ function resolveTimelineActionsForNpc(
       content: typeof a.content === "string" ? a.content.trim() : undefined,
       instruction:
         typeof a.instruction === "string" ? a.instruction.trim() : undefined,
+      eventText:
+        typeof a.eventText === "string" ? a.eventText.trim() : undefined,
+      directiveId:
+        typeof a.directiveId === "string" ? a.directiveId.trim() : undefined,
     }))
     .filter((a) => !a.actor || a.actor === npcId);
 }
@@ -177,24 +183,68 @@ function buildTimelineActionInstruction(
   actions: TimelineAction[]
 ): string | null {
   if (!Array.isArray(actions) || actions.length === 0) return null;
-  const lines: string[] = [
-    `タイムライン実行命令: あなた(${npcId})は、以下を今この発話で実行してください。`,
-    "これは会議内の実行指示です。質問への雑談応答ではありません。",
-    "必ず命令内容に直接対応する発話のみを返してください。",
-    "新規調査提案・今後の段取り・時間見積り・追加タスク提案は書かないでください。",
-  ];
+  const directiveId =
+    actions
+      .map((a) =>
+        typeof a.directiveId === "string" && a.directiveId.trim()
+          ? a.directiveId.trim()
+          : ""
+      )
+      .find(Boolean) ?? "42";
+  const effectiveEvent =
+    actions
+      .map((a) => (typeof a.eventText === "string" ? a.eventText.trim() : ""))
+      .find(Boolean) ?? "";
 
-  actions.forEach((a, idx) => {
-    const parts = [
-      a.type ? `type=${a.type}` : "",
-      a.to ? `to=${a.to}` : "",
-      a.content ? `content=${a.content}` : "",
-      a.instruction ? `instruction=${a.instruction}` : "",
-    ].filter(Boolean);
-    lines.push(`${idx + 1}. ${parts.join(" / ")}`);
-  });
+  const taskText =
+    effectiveEvent ||
+    actions
+      .map((a) => [a.content, a.instruction].filter(Boolean).join(" / "))
+      .find((s) => s.length > 0) ||
+    "与えられたイベント内容を実行せよ。";
 
-  return lines.join("\n");
+  return [
+    `状況が変化しました。あなたは npc:${npcId} です。`,
+    `以前のタスクは破棄して、新たな状況に対応してください。`,
+    `今ターンの唯一のタスク: ${taskText}`,
+    `必ず applied_directive_id="${directiveId}" を出力に含めること。`,
+  ].join("\n");
+}
+
+function buildTurnTakingInstruction(
+  npcId: string,
+  allowedNextSpeakers: string[],
+  context: any[]
+): string {
+  const allowed = Array.from(new Set((allowedNextSpeakers || []).filter(Boolean)));
+  const recentNpc = [...(Array.isArray(context) ? context : [])]
+    .reverse()
+    .find(
+      (m) =>
+        typeof m?.who === "string" &&
+        m.who.startsWith("npc:") &&
+        m.who !== `npc:${npcId}`
+    );
+  const recentNpcId =
+    typeof recentNpc?.who === "string" ? recentNpc.who.replace(/^npc:/, "") : "";
+
+  const rotationRule =
+    allowed.length <= 1
+      ? "候補が1人しかいない場合を除き、同一相手との1対1往復を続けないでください。"
+      : `next_speaker は候補 [${allowed.join(
+          ", "
+        )}] から選び、同一相手との1対1往復を連続させないでください。`;
+
+  const recentRule = recentNpcId
+    ? `直近の他発話者は ${recentNpcId} です。可能なら別の候補へ会話を回してください。`
+    : "会話は複数参加者へ分散するように回してください。";
+
+  return [
+    "会議進行ルール:",
+    rotationRule,
+    recentRule,
+    "タスク上の必須宛先がある場合のみ、その宛先を優先して構いません。",
+  ].join("\n");
 }
 
 function sseWrite(res: NextApiResponse, obj: any) {
@@ -302,6 +352,14 @@ export default async function handler(
 
         const provider: Provider = PROVIDERS[memberBackend];
         const actionsForNpc = resolveTimelineActionsForNpc(timelineActions, id);
+        const requiredDirectiveId =
+          actionsForNpc
+            .map((a) =>
+              typeof a.directiveId === "string" && a.directiveId.trim()
+                ? a.directiveId.trim()
+                : ""
+            )
+            .find(Boolean) || undefined;
 
         let messagesForBackend;
         const disclaimer = scenario?.disclaimer;
@@ -337,6 +395,8 @@ export default async function handler(
           includeDuration: true,
           speakerPattern: allowedPattern,
           withMeta: true,
+          requireAppliedDirectiveId: actionsForNpc.length > 0,
+          appliedDirectiveId: requiredDirectiveId,
         });
 
         // if (structured) {
@@ -348,13 +408,19 @@ export default async function handler(
           id,
           actionsForNpc
         );
+        const turnTakingInstruction = buildTurnTakingInstruction(
+          id,
+          allowedNextSpeakers,
+          baseContext
+        );
 
         const messagesWithJson = [
+          ...messagesForBackend,
+          { role: "system", content: turnTakingInstruction },
           { role: "system", content: jsonInstruction },
           ...(timelineActionInstruction
             ? [{ role: "system", content: timelineActionInstruction }]
             : []),
-          ...messagesForBackend,
         ];
 
         // 例: npcループ内でメッセージ生成直後
