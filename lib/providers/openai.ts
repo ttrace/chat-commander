@@ -5,30 +5,7 @@ import {
   buildProviderMessages,
   buildSpeakerPattern,
 } from "./shared";
-
-const schema = {
-  name: "NextTurnDirective",
-  strict: true,
-  schema: {
-    type: "object",
-    properties: {
-      utterance: {
-        type: "string",
-        description: "今回の発言（出力言語の自然文）。会議に出す台詞そのもの。",
-      },
-      next_speaker: {
-        type: "string",
-        description: "次の発言者のID。例: commander, drone_op_1 など",
-      },
-      duration: {
-        type: "string",
-        description: "発言にかかる想定時間（秒）",
-      }
-    },
-    required: ["utterance", "next_speaker", "duration"],
-    additionalProperties: false,
-  },
-};
+import { createOpenAIJsonSchema } from "./nextTurnSchema";
 
 function getOpenAIClient() {
   const apiKey = process.env.OPENAI_API_KEY;
@@ -73,10 +50,11 @@ async function callSync({
   ollamaEndpoint?: string;
 }) {
   const openai = getOpenAIClient();
+  const responseSchema = createOpenAIJsonSchema({ includeDuration: true });
   const response = await openai.chat.completions.create({
     model: model,
     messages: messages as ChatCompletionMessageParam[],
-    response_format: { type: "json_schema", json_schema: schema as any },
+    response_format: { type: "json_schema", json_schema: responseSchema as any },
     reasoning_effort: "low",
     // max_tokens: 2048,
   });
@@ -99,18 +77,15 @@ async function* callStream({
 }) {
   const openai = getOpenAIClient();
   const pattern = buildSpeakerPattern(scenario);
-
-  const scenarioSchema = JSON.parse(JSON.stringify(schema));
-  scenarioSchema.schema.properties.next_speaker = {
-    type: "string",
-    pattern: "^(" + pattern + ")$",
-    description: "次に話す登場人物のID",
-  };
+  const responseSchema = createOpenAIJsonSchema({
+    includeDuration: true,
+    speakerPattern: pattern,
+  });
 
   const response = await openai.chat.completions.create({
     model: model,
     messages: messages as ChatCompletionMessageParam[],
-    response_format: { type: "json_schema", json_schema: schema as any },
+    response_format: { type: "json_schema", json_schema: responseSchema as any },
     // SDK type is behind API capabilities; keep runtime value and bypass only TS check.
     reasoning_effort: "none" as any,
     stream: true,

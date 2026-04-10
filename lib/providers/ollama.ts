@@ -5,23 +5,7 @@ import {
   buildProviderMessages,
   buildSpeakerPattern,
 } from "./shared";
-
-const schema = {
-  type: "object",
-  properties: {
-    utterance: {
-      type: "string",
-      description: "今回の発言（出力言語の自然文）。会議に出す台詞そのもの。",
-    },
-    next_speaker: {
-      type: "string",
-      description: "次の発言者のID。例: commander, drone_op_1 など",
-      pattern: "^(commander|safety|drone|local_operator|foreign|evac)$",
-    },
-  },
-  required: ["utterance", "next_speaker"],
-  additionalProperties: false,
-};
+import { createJsonSchema } from "./nextTurnSchema";
 
 // メッセージ変換
 function buildMessages({
@@ -90,13 +74,10 @@ async function* callStream({
 
   // console.log("[OpenAI callStream] model:", model);
   const pattern = buildSpeakerPattern(scenario);
-
-  const scenarioSchema = JSON.parse(JSON.stringify(schema));
-  scenarioSchema.properties.next_speaker = {
-    type: "string",
-    pattern: "^(" + pattern + ")$",
-    description: "次に話す登場人物のID",
-  };
+  const scenarioSchema = createJsonSchema({
+    includeDuration: false,
+    speakerPattern: pattern,
+  });
 
   const prompt = buildPromptFromMessages(messages);
   // console.log(`[ollama] callStream model=${model} prompt=`, prompt);

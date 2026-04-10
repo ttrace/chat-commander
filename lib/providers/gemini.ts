@@ -5,25 +5,7 @@ import {
   buildProviderMessages,
   buildSpeakerPattern,
 } from "./shared";
-
-const schema = {
-  type: Type.OBJECT,
-  properties: {
-    utterance: {
-      type: Type.STRING,
-      description: "今回の発言（出力言語の自然文）。会議に出す台詞そのもの。",
-    },
-    next_speaker: {
-      type: Type.STRING,
-      description: "次の発言者のID。例: commander, drone_op_1 など",
-    },
-    duration: {
-      type: Type.STRING,
-      description: "発言にかかる想定時間（秒）",
-    },
-  },
-  required: ["utterance", "next_speaker", "duration"],
-};
+import { createGeminiSchema } from "./nextTurnSchema";
 
 function getGeminiClient() {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -89,12 +71,10 @@ async function* callStream({
 }) {
   const ai = getGeminiClient();
   const pattern = buildSpeakerPattern(scenario);
-  const scenarioSchema = JSON.parse(JSON.stringify(schema));
-  scenarioSchema.properties.next_speaker = {
-    type: "string",
-    pattern: "^(" + pattern + ")$",
-    description: "次に話す登場人物のID",
-  };
+  const scenarioSchema = createGeminiSchema(Type, {
+    includeDuration: true,
+    speakerPattern: pattern,
+  });
 
 
   // Gemini形式への変換
@@ -121,7 +101,7 @@ async function* callStream({
   const responseStream = await ai.models.generateContentStream({
     model: "gemini-3-flash-preview",
     contents: contents,
-    config: { responseMimeType: "application/json", responseSchema: schema },
+    config: { responseMimeType: "application/json", responseSchema: scenarioSchema as any },
   });
   for await (const chunk of responseStream) {
     // console.log("[gemini stream chunk]", chunk.text);

@@ -3,6 +3,8 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import Ajv from "ajv";
 import { PROVIDERS, Provider } from "../../lib/providers/index";
+import { createJsonSchema } from "../../lib/providers/nextTurnSchema";
+import { buildSpeakerPattern } from "../../lib/providers/shared";
 import type { Member, Scenario } from "../../types";
 
 const ajv = new Ajv();
@@ -137,29 +139,14 @@ export default async function handler(
   }
 
   const npcPattern = (scenario?.members ?? []).map((m: Member) => m.id);
-  const pattern = npcPattern
-    .map((id: String) => id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-    .join("|");
+  const pattern = buildSpeakerPattern(scenario);
 
   console.log("scenario", scenario.title, "npcPattern", npcPattern);
-  const nextTurnSchema = {
-    $schema: "http://json-schema.org/draft-07/schema#",
-    title: "NextTurnDirective",
-    type: "object",
-    additionalProperties: false,
-    properties: {
-      utterance: {
-        type: "string",
-        description: "今回の発言（出力言語の自然文）。会議に出す台詞そのもの。",
-      },
-      next_speaker: {
-        type: "string",
-        description: "次の発言者のID。例: commander, drone_op_1 など",
-        pattern: "^(" + pattern + ")$",
-      },
-    },
-    required: ["utterance", "next_speaker", "duration"],
-  };
+  const nextTurnSchema = createJsonSchema({
+    includeDuration: true,
+    speakerPattern: pattern,
+    withMeta: true,
+  });
   const validateNextTurn = ajv.compile(nextTurnSchema);
 
   res.setHeader("Content-Type", "text/event-stream");
