@@ -19,6 +19,7 @@ export default function Home() {
   const [ollamaModel, setOllamaModel] = useState("ollama:latest");
   const [ollamaServerAddress, setOllamaServerAddress] = useState("http://localhost:11434");
   const [streamingEnabled, setStreamingEnabled] = useState(true);
+  const [triggeredTimelineEventKeys, setTriggeredTimelineEventKeys] = useState<string[]>([]);
 
   //テーマ
   const [theme, setTheme] = useState<string>("default");
@@ -32,6 +33,7 @@ export default function Home() {
         setScenario(json);
         setMembers(json.members ?? []);
         setMessages(json.initialMessages ?? []);
+        setTriggeredTimelineEventKeys([]);
       })
       .catch(() => {
         setScenario(null);
@@ -60,6 +62,7 @@ export default function Home() {
             setOllamaServerAddress={setOllamaServerAddress}
             streamingEnabled={streamingEnabled}
             setStreamingEnabled={setStreamingEnabled}
+            triggeredTimelineEventKeys={triggeredTimelineEventKeys}
           />
         </div>
         <div className="col-span-2 flex flex-col">
@@ -72,6 +75,13 @@ export default function Home() {
             ollamaModel={ollamaModel} // 追加: ChatPanelへ渡す
             ollamaServerAddress={ollamaServerAddress}
             streamingEnabled={streamingEnabled}
+            onTimelineEventsTriggered={(keys) =>
+              setTriggeredTimelineEventKeys((prev) => {
+                const merged = new Set(prev);
+                for (const key of keys) merged.add(key);
+                return Array.from(merged);
+              })
+            }
             members={members} // 追加: ChatPanelへ渡す
           />
         </div>

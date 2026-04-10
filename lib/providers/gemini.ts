@@ -4,8 +4,11 @@ import {
   buildPromptFromMessages,
   buildProviderMessages,
   buildSpeakerPattern,
+  buildSpeakerPatternFromIds,
 } from "./shared";
 import { createGeminiSchema } from "./nextTurnSchema";
+
+const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
 
 function getGeminiClient() {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -39,23 +42,30 @@ function buildMessages({
 
 // 非ストリーミング（構造化/structured用）
 async function callSync({
+  model = DEFAULT_GEMINI_MODEL,
   messages,
   scenario,
   ollamaEndpoint: _ollamaEndpoint,
+  allowedNextSpeakers,
 }: {
+  model?: string;
   messages: { role: string; content: string }[];
   scenario?: Scenario;
   ollamaEndpoint?: string;
+  allowedNextSpeakers?: string[];
 }) {
   const ai = getGeminiClient();
-  const pattern = buildSpeakerPattern(scenario);
+  const pattern =
+    Array.isArray(allowedNextSpeakers) && allowedNextSpeakers.length > 0
+      ? buildSpeakerPatternFromIds(allowedNextSpeakers)
+      : buildSpeakerPattern(scenario);
   const responseSchema = createGeminiSchema(Type, {
     includeDuration: true,
     speakerPattern: pattern,
   });
   const prompt = buildPromptFromMessages(messages);
   const response = await ai.models.generateContent({
-    model: "gemini-2.5-flash",
+    model,
     contents: prompt,
     config: {
       responseMimeType: "application/json",
@@ -70,16 +80,23 @@ async function callSync({
 // ストリーミング
 
 async function* callStream({
+  model = DEFAULT_GEMINI_MODEL,
   messages,
   scenario,
   ollamaEndpoint: _ollamaEndpoint,
+  allowedNextSpeakers,
 }: {
+  model?: string;
   messages: { role: string; content: string }[];
   scenario?: Scenario;
   ollamaEndpoint?: string;
+  allowedNextSpeakers?: string[];
 }) {
   const ai = getGeminiClient();
-  const pattern = buildSpeakerPattern(scenario);
+  const pattern =
+    Array.isArray(allowedNextSpeakers) && allowedNextSpeakers.length > 0
+      ? buildSpeakerPatternFromIds(allowedNextSpeakers)
+      : buildSpeakerPattern(scenario);
   const scenarioSchema = createGeminiSchema(Type, {
     includeDuration: true,
     speakerPattern: pattern,
@@ -108,7 +125,7 @@ async function* callStream({
       };
     });
   const responseStream = await ai.models.generateContentStream({
-    model: "gemini-3-flash-preview",
+    model,
     contents: contents,
     config: { responseMimeType: "application/json", responseSchema: scenarioSchema as any },
   });

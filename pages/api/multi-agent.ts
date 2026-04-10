@@ -4,7 +4,7 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import Ajv from "ajv";
 import { PROVIDERS, Provider } from "../../lib/providers/index";
 import { createJsonSchema } from "../../lib/providers/nextTurnSchema";
-import { buildSpeakerPattern } from "../../lib/providers/shared";
+import { buildSpeakerPatternFromIds } from "../../lib/providers/shared";
 import type { Member, Scenario } from "../../types";
 
 const ajv = new Ajv();
@@ -112,9 +112,96 @@ function parseStructuredFromText(raw: string): any | null {
   }
 }
 
+function resolveTimelineOriginMs(scenario: any): number | undefined {
+  const raw =
+    scenario?.timeline?.origin ??
+    scenario?.timeline_start ??
+    scenario?.timeline?.start;
+
+  if (raw == null) return undefined;
+  if (typeof raw === "number") return raw > 1e12 ? raw : raw * 1000;
+  if (typeof raw === "string") {
+    const parsed = Date.parse(raw);
+    if (!isNaN(parsed)) return parsed;
+  }
+  return undefined;
+}
+
+function resolveAllowedNextSpeakers(scenario: any, npcId: string): string[] {
+  const memberIds = Array.isArray(scenario?.members)
+    ? (scenario.members as Array<{ id: string }>).map((m) => String(m.id))
+    : [];
+  const memberIdsWithoutSelf = memberIds.filter((id) => id !== npcId);
+  const allowedRaw = scenario?.communication?.edges?.[npcId];
+
+  if (Array.isArray(allowedRaw) && allowedRaw.length > 0) {
+    const filtered = allowedRaw
+      .map((v: any) => String(v).trim())
+      .filter(Boolean)
+      .filter((id: string) => id === "player" || memberIdsWithoutSelf.includes(id))
+      .filter((id: string) => id !== npcId);
+    return Array.from(new Set(filtered));
+  }
+
+  return memberIdsWithoutSelf;
+}
+
+type TimelineAction = {
+  type?: string;
+  actor?: string;
+  to?: string;
+  content?: string;
+  instruction?: string;
+};
+
+function resolveTimelineActionsForNpc(
+  timelineActions: any,
+  npcId: string
+): TimelineAction[] {
+  if (!Array.isArray(timelineActions)) return [];
+  return timelineActions
+    .filter((a) => a && typeof a === "object")
+    .map((a) => ({
+      type: typeof a.type === "string" ? a.type.trim() : undefined,
+      actor: typeof a.actor === "string" ? a.actor.trim() : undefined,
+      to: typeof a.to === "string" ? a.to.trim() : undefined,
+      content: typeof a.content === "string" ? a.content.trim() : undefined,
+      instruction:
+        typeof a.instruction === "string" ? a.instruction.trim() : undefined,
+    }))
+    .filter((a) => !a.actor || a.actor === npcId);
+}
+
+function buildTimelineActionInstruction(
+  npcId: string,
+  actions: TimelineAction[]
+): string | null {
+  if (!Array.isArray(actions) || actions.length === 0) return null;
+  const lines: string[] = [
+    `タイムライン実行命令: あなた(${npcId})は、以下を今この発話で実行してください。`,
+    "これは会議内の実行指示です。質問への雑談応答ではありません。",
+    "必ず命令内容に直接対応する発話のみを返してください。",
+    "新規調査提案・今後の段取り・時間見積り・追加タスク提案は書かないでください。",
+  ];
+
+  actions.forEach((a, idx) => {
+    const parts = [
+      a.type ? `type=${a.type}` : "",
+      a.to ? `to=${a.to}` : "",
+      a.content ? `content=${a.content}` : "",
+      a.instruction ? `instruction=${a.instruction}` : "",
+    ].filter(Boolean);
+    lines.push(`${idx + 1}. ${parts.join(" / ")}`);
+  });
+
+  return lines.join("\n");
+}
+
 function sseWrite(res: NextApiResponse, obj: any) {
   res.write(`data: ${JSON.stringify(obj)}\n\n`);
 }
+
+const INTER_TURN_GAP_MS = 5000;
 
 export default async function handler(
   req: NextApiRequest,
@@ -137,6 +224,7 @@ export default async function handler(
     model,
     ollamaEndpoint,
     streamingEnabled = true,
+    timelineActions = [],
   } = req.body as any;
 
   if (!backend || !(backend in PROVIDERS)) {
@@ -152,15 +240,7 @@ export default async function handler(
   }
 
   const npcPattern = (scenario?.members ?? []).map((m: Member) => m.id);
-  const pattern = buildSpeakerPattern(scenario);
-
   console.log("scenario", scenario.title, "npcPattern", npcPattern);
-  const nextTurnSchema = createJsonSchema({
-    includeDuration: true,
-    speakerPattern: pattern,
-    withMeta: true,
-  });
-  const validateNextTurn = ajv.compile(nextTurnSchema);
 
   const useStreaming = Boolean(streamingEnabled);
   const bufferedEvents: any[] = [];
@@ -178,19 +258,11 @@ export default async function handler(
   }
 
   // timeline base (reference) for this request
-  // 追加: scenario.timeline.start を優先する
+  // Prefer timeline.origin and resolve once per request.
   let timelineBaseMs = Date.now();
   try {
-    const s =
-      (scenario as any)?.timeline_start ?? (scenario as any)?.timeline?.start;
-    if (s != null) {
-      if (typeof s === "number") {
-        timelineBaseMs = s > 1e12 ? s : s * 1000; // 大きければ ms、でなければ秒として扱う
-      } else if (typeof s === "string") {
-        const parsed = Date.parse(s);
-        if (!isNaN(parsed)) timelineBaseMs = parsed;
-      }
-    }
+    const originMs = resolveTimelineOriginMs(scenario);
+    if (typeof originMs === "number") timelineBaseMs = originMs;
   } catch (e) {
     // fallback: Date.now()
     timelineBaseMs = Date.now();
@@ -229,11 +301,12 @@ export default async function handler(
         }
 
         const provider: Provider = PROVIDERS[memberBackend];
+        const actionsForNpc = resolveTimelineActionsForNpc(timelineActions, id);
 
         let messagesForBackend;
         const disclaimer = scenario?.disclaimer;
         const behavior = scenario?.behavior;
-        const excludeKeys = ["disclaimer", "behavior"];
+        const excludeKeys = ["disclaimer", "behavior", "timeline"];
         const sanitizedMembers = (scenario.members ?? []).map(
           ({ persona, ...rest }: Member) => rest
         );
@@ -258,13 +331,29 @@ export default async function handler(
           knowledge,
         });
 
+        const allowedNextSpeakers = resolveAllowedNextSpeakers(scenario, id);
+        const allowedPattern = buildSpeakerPatternFromIds(allowedNextSpeakers);
+        const nextTurnSchema = createJsonSchema({
+          includeDuration: true,
+          speakerPattern: allowedPattern,
+          withMeta: true,
+        });
+
         // if (structured) {
         const jsonInstruction = `出力は必ずJSONLで、完全なJSON形式で返してください。
         スキーマ:\n${JSON.stringify(nextTurnSchema, null, 2)}
         余計な説明やコードブロックは含めないでください。`;
 
+        const timelineActionInstruction = buildTimelineActionInstruction(
+          id,
+          actionsForNpc
+        );
+
         const messagesWithJson = [
           { role: "system", content: jsonInstruction },
+          ...(timelineActionInstruction
+            ? [{ role: "system", content: timelineActionInstruction }]
+            : []),
           ...messagesForBackend,
         ];
 
@@ -293,6 +382,7 @@ export default async function handler(
               scenario,
               ollamaEndpoint:
                 typeof ollamaEndpoint === "string" ? ollamaEndpoint : undefined,
+              allowedNextSpeakers,
             })) {
               let text: string;
               if (typeof chunk === "string") text = chunk;
@@ -374,7 +464,7 @@ export default async function handler(
                     estimated_duration: estimated,
                   });
 
-                  cumulativeMs += durationMs;
+                  cumulativeMs += durationMs + INTER_TURN_GAP_MS;
                 } catch (e) {
                   console.error("JSON parse error:", e, extracted.jsonStr);
                 }
@@ -399,6 +489,7 @@ export default async function handler(
               scenario,
               ollamaEndpoint:
                 typeof ollamaEndpoint === "string" ? ollamaEndpoint : undefined,
+              allowedNextSpeakers,
             });
             const parsed = parseStructuredFromText(raw);
             if (!parsed) {
@@ -434,7 +525,7 @@ export default async function handler(
               start_offset_s: startOffsetS,
               estimated_duration: estimated,
             });
-            cumulativeMs += durationMs;
+            cumulativeMs += durationMs + INTER_TURN_GAP_MS;
           }
         } catch (err: any) {
           console.error(`stream error for npc=${id}`, err);

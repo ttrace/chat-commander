@@ -30,6 +30,11 @@ export function buildProviderMessages({
     { role: "system", content: disclaimer },
     { role: "system", content: npc.persona },
     { role: "system", content: behavior?.join("\n") || "" },
+    {
+      role: "system",
+      content:
+        "会議進行役は master です。あなたは master の進行と指示に従って発言してください。",
+    },
     { role: "system", content: JSON.stringify(knowledge) },
     ...baseContext.map((m) => {
       let timeMs: number | undefined;
@@ -59,7 +64,7 @@ export function buildPromptFromMessages(
   const conversationPart = messages
     .filter((m) => m.role !== "system")
     .map((m) => {
-      const roleLabel = m.role === "user" ? "ユーザー" : "アシスタント";
+      const roleLabel = m.role === "user" ? "マスター" : "アシスタント";
       return `${roleLabel}: ${m.content}`;
     })
     .join("\n\n");
@@ -69,6 +74,10 @@ export function buildPromptFromMessages(
 
 export function buildSpeakerPattern(scenario?: Scenario) {
   const speakerIds = (scenario?.members ?? []).map((m) => m.id);
+  return buildSpeakerPatternFromIds(speakerIds);
+}
+
+export function buildSpeakerPatternFromIds(speakerIds: string[]) {
   return speakerIds
     .map((id) => id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
     .join("|");

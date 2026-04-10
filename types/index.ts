@@ -2,7 +2,7 @@
 export type Backend = "openai" | "gemini" | "ollama";
 
 export type Message = {
-  who: "user" | "system" | `npc:${string}` | "assistant";
+  who: "master" | "user" | "system" | `npc:${string}` | "assistant";
   text: string;
   backend?: Backend;
   model?: string;

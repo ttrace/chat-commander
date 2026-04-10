@@ -43,6 +43,7 @@ type MainPanelProps = {
   setOllamaServerAddress: (address: string) => void;
   streamingEnabled: boolean;
   setStreamingEnabled: (enabled: boolean) => void;
+  triggeredTimelineEventKeys: string[];
 };
 
 export default function MainPanel({
@@ -62,6 +63,7 @@ export default function MainPanel({
   setOllamaServerAddress,
   streamingEnabled,
   setStreamingEnabled,
+  triggeredTimelineEventKeys,
 }: MainPanelProps) {
   const [scenarioList, setScenarioList] = useState<ScenarioListItem[]>([]);
 
@@ -92,12 +94,36 @@ export default function MainPanel({
   );
 
   const timeline = useMemo(
-    () => (
-      <p className="text-sm">
-        会議のタイムラインをここに表示します。
-      </p>
-    ),
-    []
+    () => {
+      const items = Array.isArray((scenario as any)?.timeline?.events)
+        ? ((scenario as any).timeline.events as Array<{ time?: string; event?: string }>)
+        : [];
+
+      if (items.length === 0) {
+        return <p className="text-sm text-gray-500">タイムライン情報なし</p>;
+      }
+
+      return (
+        <ul className="space-y-2">
+          {items.map((t, idx) => (
+            <li
+              key={`${t.time ?? "time"}-${idx}`}
+              className={`text-sm ${
+                triggeredTimelineEventKeys.includes(
+                  `${idx}:${String(t.time ?? "")}:${String(t.event ?? "")}`
+                )
+                  ? "timeline-event-marked"
+                  : ""
+              }`}
+            >
+              <span className="font-semibold">{t.time ?? "時刻不明"}</span>
+              <span className="ml-2">{t.event ?? ""}</span>
+            </li>
+          ))}
+        </ul>
+      );
+    },
+    [scenario, triggeredTimelineEventKeys]
   );
 
   return (

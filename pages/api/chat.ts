@@ -33,7 +33,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     res.setHeader('X-Accel-Buffering', 'no')
     res.flushHeaders?.()
 
-    const model = process.env.OPENAI_MODEL || 'gpt-5-nano'
+    const model = process.env.OPENAI_MODEL || 'gpt-5-mini'
 
     // Call OpenAI Chat Completions streaming API via fetch
     const openaiRes = await fetch('https://api.openai.com/v1/chat/completions', {

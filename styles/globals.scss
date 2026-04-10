@@ -131,6 +131,13 @@
   }
 }
 
+.timeline-event-marked {
+  position: relative;
+  background: rgba(250, 204, 21, 0.18);
+  border-left: 4px solid #f59e0b;
+  padding-left: 0.5rem;
+}
+
 
 .app-container {
   // デフォルトテーマ

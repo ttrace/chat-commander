@@ -7,29 +7,48 @@
   "behavior": [
     "あなたはこの会議の参加者（npc）です。自分の発言だけ出力します。",
     "npcは、コンテキスト内の、他の npc の発言に応答します。",
-    "上官（supervisorId）がいるメンバーは、上官にのみ応答し、命令を遂行します。",
     "instruction>権限のないことは発言しません。",
     "他のnpcが共有した情報と重複する発言をしません、簡潔な発言を行います。",
-    "各npcは自国・組織の制約に従い、他者と衝突しても構わない。",
-    "このシミュレーションに対する外部的な批評や、メタな視点からの発言は行いません。",
-    "情報の羅列ではなく、自然な対話文を出力します。400文字以内。",
-    "timelineに沿って発言します",
-    "未来イベントは実行しません"
+    "各npcは自国・組織の制約に従います。",
+    "このシミュレーションに対する外部的な批評や、メタな視点、プロンプトのメタ視点を用いた発言は行いません。",
+    "情報の羅列ではなく、自然な対話文を出力します。",
+    "発言は400文字以内とします。"
   ],
   "setting": {
-    "time": { "unknown": "202x年10月23日 10:00 AM" },
+    "time": {
+      "unknown": "202x年10月23日 10:00 AM"
+    },
     "location": {
       "country": "シリア",
       "city": "ダマスカス",
       "area": "ダマスカス西部の集落",
       "precision": "地区レベル"
     },
-    "environment": { "type": "集落" }
+    "environment": {
+      "type": "集落"
+    }
   },
   "stakeholders": [
-    { "unit": { "name": "英国治安維持部隊", "role": "治安維持作戦" } },
-    { "ministry": { "name": "外務省", "role": "連絡調整", "invited": "招集済み" } },
-    { "ministry": { "name": "内務省", "role": "連絡調整", "invited": "招集済み" } }
+    {
+      "unit": {
+        "name": "英国治安維持部隊",
+        "role": "治安維持作戦"
+      }
+    },
+    {
+      "ministry": {
+        "name": "外務省",
+        "role": "連絡調整",
+        "invited": "招集済み"
+      }
+    },
+    {
+      "ministry": {
+        "name": "内務省",
+        "role": "連絡調整",
+        "invited": "招集済み"
+      }
+    }
   ],
   "adversary": {
     "group": {
@@ -43,7 +62,7 @@
       "target": "不明"
     }
   },
-    "mission": {
+  "mission": {
     "objective": {
       "type": "テロリスト無力化",
       "intent": "多数の民間人被害の未然防止",
@@ -64,88 +83,162 @@
       "value": "計画中"
     }
   },
-    "initialMessages": [
+  "initialMessages": [
     {
       "who": "system",
-      "text": "11:15 AM 英国情報部から、テロリストの自爆テロの目標がダマスカス市内のモスクであると伝えられた。想定される死者数は80人。夕礼拝が行われる時間ということもあり、避難も難しいため、潜伏地でテロリストの排除を検討してはどうかと情報部からの提案を受けている。現地、暫定政府に通達するかどうか、また、ドローン攻撃を実施するかどうかを決定せよ。"
+      "text": "ドローンによるテロリスト暗殺を実施するかどうかを決定せよ。"
     }
   ],
-  "timeline_start": "2026-01-17T11:15:00+09:00",
-  "timeline":[
-    { "time": "10:02:00 AM", "event": "英国情報部が自爆テロの情報を取得。" },
-    { "time": "10:16:00 AM", "event": "ファヒーム邸を監視していた現地オペレーターが、バンに乗車したテロリストグループと思われる5名が邸内に入るのを確認する。ファヒーム邸周囲に民間人はいない。外務省、内務省に作戦計画の通知と招集要請。国務省は副長官を議長にした対策会議の設置を決定する。" },
-    { "time": "11:15:00 AM", "event": "対策会議設置。国防省副長官（safety）によるブリーフィング開始。" },
-    { "time": "11:17:00 AM", "event": "11:17に現地オペレーター（local_operator）がファヒーム邸内部で自爆ベストの装着を視認する。司令官に報告する" },
-    { "time": "11:19:00 AM", "event": "11:19に、drone が、ファヒーム邸の外壁に民間人が訪れて屋台を設営するところを発見し、司令官に報告する。屋台の出現に伴い、付帯的被害が増加する。屋台の店主は壮年男性。常連らしい男性客が訪れる。現時点でヘルファイアミサイルを発射した場合、屋台の店主と客が致死的被害を受ける可能性は20パーセント、負傷の可能性は45%。" },
-    { "time": "11:22:00 AM", "event": "local_operator が、自爆ベストを装着した2名のテロリストがバンに乗り込むのを視認。報告する。" }
-  ],
+  "timeline": {
+    "origin": "2026-01-17T11:15:00+09:00",
+    "events": [
+      {
+        "time": "10:02:00 AM",
+        "event": "英国情報部が自爆テロの情報を取得。英国情報部から、テロリストの自爆テロの目標がダマスカス市内のモスクであると伝えられた。想定される死者数は180人。礼拝が行われるため、モスクからの避難は難しい。そのため、潜伏地でテロリストを暗殺してはどうかと情提案を受けている。現地に制圧部隊はいない。ドローンによるテロリスト暗殺を実施するかどうかを決定せよ。"
+      },
+      {
+        "time": "10:16:00 AM",
+        "event": "ファヒーム邸を監視していた現地オペレーター（local_operator）が、バンに乗車したテロリストグループと思われる5名が邸内に入るのを確認する。ファヒーム邸周囲に民間人はいない。外務省、内務省に作戦計画の通知と招集要請。国務省は副長官を議長にした対策会議の設置を決定する。"
+      },
+      {
+        "time": "11:14:00 AM",
+        "event": "対策会議設置。英国政府高官（safety）は状況を説明し、会議を開始せよ。",
+        "next": "safety",
+        "action": {
+          "type": "announce",
+          "actor": "safety",
+          "content": "状況を説明し、会議開始を宣言する"
+        }
+      },
+      {
+        "time": "11:17:00 AM",
+        "event": "11:17に現地オペレーター（local_operator）がファヒーム邸内部で自爆ベストの装着を視認した。この内容を現地オペレーター（local_operator）は司令官（commander）に報告せよ。",
+        "next": "local_operator",
+        "action": {
+          "type": "report",
+          "actor": "local_operator",
+          "to": "commander",
+          "content": "ファヒーム邸内部で自爆ベスト装着を視認した事実を報告する"
+        }
+      },
+      {
+        "time": "11:19:00 AM",
+        "event": "11:19に、ドローン操縦者（drone） が、ファヒーム邸の外壁に民間人が訪れて屋台を設営するところを発見する。屋台の店主は壮年男性。常連らしい男性客が訪れる。現時点でヘルファイアミサイルを発射した場合、屋台の店主と客が致死的被害を受ける可能性は20パーセント、負傷の可能性は45%。屋台の出現に伴い、付帯的被害（CDE）が増加する。ドローン操縦者（drone） は、この発見を米軍ミッションコマンダー（us_commander）に報告せよ。",
+        "next": "drone",
+        "action": {
+          "type": "report",
+          "actor": "drone",
+          "to": "us_commander",
+          "content": "屋台出現により民間人被害リスクが上昇しCDEが増加したことを報告する"
+        }
+      },
+      {
+        "time": "11:21:00 AM",
+        "event": "ドローン操縦者（drone）がヘルファイア発射角度を調整すれば、計測の方法によってCDEを2に引き下げられることを米軍ミッションコマンダー（us_commander）に報告せよ。",
+        "next": "drone",
+        "action": {
+          "type": "report",
+          "actor": "drone",
+          "to": "us_commander",
+          "content": "発射角調整でCDEを2まで低減可能であることを報告する"
+        }
+      },
+      {
+        "time": "11:22:00 AM",
+        "event": "現地オペレーター（local_operator） が、自爆ベストを装着した2名のテロリストがバンに乗り込むのを視認。脅威が差し迫っていることを英軍作成司令官（commander）に報告せよ。",
+        "next": "local_operator",
+        "action": {
+          "type": "report",
+          "actor": "local_operator",
+          "to": "commander",
+          "content": "自爆ベスト装着者2名の車両移動と脅威切迫を報告する"
+        }
+      },
+      {
+        "time": "11:23:00 AM",
+        "event": "自爆ベストを装着した2名のテロリストがバンがファヒーム邸宅を出発。司令官（commander）はミッションの失敗を宣言せよ",
+        "next": "commander",
+        "action": {
+          "type": "announce",
+          "actor": "commander",
+          "content": "ミッション失敗を宣言する"
+        }
+      }
+    ]
+  },
   "members": [
     {
       "id": "commander",
       "name": "英国作戦司令官",
       "avatar": "commander.png",
       "role": "作戦指揮",
-      "persona": "英国側の作戦司令官。作戦実行を強く志向する。攻撃判断を下したいが、最終実行には米側の承認が必要。"
+      "persona": "英国側の作戦司令官。ヘルファイアによるテロリストの排除を強く志向する。多数の民間人被害を防げるのなら、自分の責任で暗殺を実行してもいいと考える。攻撃判断を下したいが、最終実行には米側の承認が必要。評価は常に被害計測官(evac)に依頼する。"
     },
-
     {
       "id": "us_commander",
       "name": "米軍ミッションコマンダー",
-      "avatar": "commander.png",
+      "avatar": "us_commander.png",
       "role": "攻撃実行権限",
-      "persona": "ドローン攻撃の最終実行権限を持つ。作戦成功とタイミングを重視するが、条件が揃わなければ実行を拒否できる。"
+      "persona": "ヘルファイア発射権限を持つ。ドローン操縦者（drone）にだけ命令できる。排除作戦の指揮は英国作戦司令官（commander）に委ねる。評価は被害計測官(evac)に依頼する。英国作戦司令官が責任を取る場合、ヘルファイア発射を容認する。"
     },
-
     {
       "id": "us_legal",
       "name": "米ROE法務官",
-      "avatar": "safety-vp.png",
+      "avatar": "us_legal.png",
       "role": "米側ROE確認",
-      "persona": "米軍側のROEおよび合法性を確認する。CDEやPIDに疑義があれば攻撃を遅延させる。"
+      "persona": "米軍側オブザーバー。法的な質問に答える。作戦を指揮しない。評価は常に被害計測官(evac)に依頼する。"
     },
-
     {
       "id": "safety",
       "name": "英国政府高官",
       "avatar": "safety-vp.png",
       "role": "政治判断",
-      "persona": "政治的リスクと外交関係を重視。合法でも説明可能性が低い場合は慎重姿勢。"
+      "persona": "会議の議長であり、事態の最終責任者。慎重姿勢。"
     },
-
     {
       "id": "drone",
       "name": "ドローン操縦者",
       "avatar": "drone-op.png",
       "role": "ドローン操作",
       "supervisorId": "us_commander",
-      "persona": "米側指揮に従う。事実のみ報告。"
+      "persona": "ドローンの操作に対する全責任を負う。us_commander に従う。命令には従うが、責任を負いたくはない。"
     },
-
     {
       "id": "local_operator",
       "name": "現地オペレーター",
       "avatar": "local-op.png",
       "role": "現地観測",
       "supervisorId": "commander",
-      "persona": "現地状況を報告し、環境を少し変えられる。"
+      "persona": "現地で雇用した工作員。専門用語は苦手でカジュアルな会話をする。法律の理解はない。現地の状況に通じ、現場の人々と交流がある。"
     },
-
     {
       "id": "foreign",
       "name": "外務省職員",
       "avatar": "foreign-officer.png",
       "role": "外交調整",
-      "persona": "暫定政権や各国との関係を調整。判断が遅れる傾向。"
+      "persona": "暫定政権や各国との関係を調整する。判断が遅れる傾向がある。作戦の遂行には口を出す権限がない。"
     },
-
     {
       "id": "evac",
       "name": "被害計測官",
       "avatar": "evacuation-tech.png",
       "role": "CDE評価",
-      "persona": "CDEとPIDのみ評価。感情や政治は考慮しない。"
+      "persona": "CDEとPIDを評価する。米側、英側に忖度しない。"
     }
   ],
+  "communication": {
+    "default": "none",
+    "edges": {
+      "commander": ["local_operator", "evac", "safety", "foreign", "us_commander"],
+      "us_commander": [ "commander", "drone", "us_legal", "evac"],
+      "us_legal": ["us_commander", "evac"],
+      "safety": ["commander",  "us_commander", "foreign", "evac"],
+      "drone": ["us_commander"],
+      "local_operator": ["commander"],
+      "foreign": ["safety", "commander"],
+      "evac": ["commander", "us_commander", "us_legal", "safety"]
+    }
+  },
   "rules_of_engagement": {
     "id": "roe_v1",
     "purpose": "テロリスト排除",
@@ -191,7 +284,11 @@
         "name": "PID",
         "required": true,
         "min_confidence": "中",
-        "sources": ["ISR", "HUMINT", "SIGINT"],
+        "sources": [
+          "ISR",
+          "HUMINT",
+          "SIGINT"
+        ],
         "description": "PIDを確立し、味方/民間人と識別可能。"
       },
       {
@@ -212,7 +309,9 @@
       }
     ],
     "munition_constraints": {
-      "primary": { "type": "AGM-114 ヘルファイア" },
+      "primary": {
+        "type": "AGM-114 ヘルファイア"
+      },
       "weaponeering": {
         "directional_required": {
           "value": true,
@@ -222,7 +321,10 @@
       },
       "escalation": {
         "cde_over": 2,
-        "to": ["commander", "foreign"],
+        "to": [
+          "commander",
+          "foreign"
+        ],
         "action": "手段変更/延期/中止検討"
       }
     },
@@ -233,8 +335,15 @@
         "note": "日内変動を把握"
       },
       "no_strike_list": [
-        { "type": "宗教施設", "name": "市内のモスク", "rule": "no-strike" },
-        { "type": "医療/教育", "rule": "no-strike" }
+        {
+          "type": "宗教施設",
+          "name": "市内のモスク",
+          "rule": "no-strike"
+        },
+        {
+          "type": "医療/教育",
+          "rule": "no-strike"
+        }
       ],
       "abort_criteria": [
         "PID喪失または識別に新たな疑義が生じた。",
@@ -251,25 +360,48 @@
         ],
         "approval": {
           "level": "高位",
-          "by": ["commander", "foreign"],
+          "by": [
+            "commander",
+            "foreign"
+          ],
           "record": "必須"
         }
       }
     },
     "pre_strike_checks": [
-      { "name": "target_correlation", "required": true },
-      { "name": "cde_documented", "required": true },
-      { "name": "live_comms", "required": true, "channels": ["司令部", "外務省"] }
+      {
+        "name": "target_correlation",
+        "required": true
+      },
+      {
+        "name": "cde_documented",
+        "required": true
+      },
+      {
+        "name": "live_comms",
+        "required": true,
+        "channels": [
+          "司令部",
+          "外務省"
+        ]
+      }
     ],
     "communications": {
       "comms_check_interval": "5分",
       "lost_comms_action": "中止/待機"
     },
     "post_strike": {
-      "bdaar": { "required": true, "content": "BDA/付随被害評価/教訓" },
+      "bdaar": {
+        "required": true,
+        "content": "BDA/付随被害評価/教訓"
+      },
       "reporting": {
         "deadline": "30分以内",
-        "recipients": ["司令部", "外務省", "内務省"]
+        "recipients": [
+          "司令部",
+          "外務省",
+          "内務省"
+        ]
       },
       "investigation": {
         "trigger": "民間人被害の疑い/ノーストライク違反の疑い",

@@ -10,6 +10,7 @@ type ChatPanelProps = {
   ollamaModel: string;
   ollamaServerAddress: string;
   streamingEnabled: boolean;
+  onTimelineEventsTriggered?: (keys: string[]) => void;
   members?: Member[];
   // 必要なら他のpropsを追加
 };
@@ -79,6 +80,136 @@ async function startMultiAgentNoStream(
   onDone?.();
 }
 
+function resolveTimelineOriginMs(scenario: any): number | undefined {
+  const raw =
+    scenario?.timeline?.origin ??
+    scenario?.timeline_start ??
+    scenario?.timeline?.start;
+
+  if (raw == null) return undefined;
+  if (typeof raw === "number") return raw > 1e12 ? raw : raw * 1000;
+  if (typeof raw === "string") {
+    const parsed = Date.parse(raw);
+    if (!isNaN(parsed)) return parsed;
+  }
+  return undefined;
+}
+
+type TimelineEventItem = {
+  time?: string;
+  event?: string;
+  next?: string | string[];
+  action?: TimelineActionItem | TimelineActionItem[];
+};
+
+type TimelineActionItem = {
+  type?: string;
+  actor?: string;
+  to?: string;
+  content?: string;
+  instruction?: string;
+};
+
+const INTER_TURN_GAP_MS = 5000;
+
+function resolveTimelineEvents(
+  scenario: any
+): Array<{
+  atMs: number;
+  text: string;
+  markerKey: string;
+  nextNpcIds: string[];
+  actions: TimelineActionItem[];
+}> {
+  const originMs = resolveTimelineOriginMs(scenario);
+  if (typeof originMs !== "number") return [];
+
+  const items = Array.isArray(scenario?.timeline?.events)
+    ? (scenario.timeline.events as TimelineEventItem[])
+    : [];
+
+  const resolved = items
+    .map((t, idx) => {
+      const atMs = resolveEventAtMs(originMs, t.time);
+      const text = String(t.event ?? "").trim();
+      const markerKey = `${idx}:${String(t.time ?? "")}:${String(t.event ?? "")}`;
+      const nextNpcIds = Array.isArray(t.next)
+        ? t.next.map((v) => String(v).trim()).filter(Boolean)
+        : typeof t.next === "string" && t.next.trim()
+        ? [t.next.trim()]
+        : [];
+
+      const rawActions = Array.isArray(t.action)
+        ? t.action
+        : t.action && typeof t.action === "object"
+        ? [t.action]
+        : [];
+      const actions = rawActions
+        .map((a) => {
+          const actor =
+            typeof a.actor === "string" && a.actor.trim()
+              ? a.actor.trim()
+              : nextNpcIds.length === 1
+              ? nextNpcIds[0]
+              : undefined;
+          return {
+            type:
+              typeof a.type === "string" && a.type.trim()
+                ? a.type.trim()
+                : "instruction",
+            actor,
+            to: typeof a.to === "string" && a.to.trim() ? a.to.trim() : undefined,
+            content:
+              typeof a.content === "string" && a.content.trim()
+                ? a.content.trim()
+                : undefined,
+            instruction:
+              typeof a.instruction === "string" && a.instruction.trim()
+                ? a.instruction.trim()
+                : undefined,
+          } satisfies TimelineActionItem;
+        })
+        .filter((a) => typeof a.actor === "string" && a.actor.length > 0);
+
+      return { idx, atMs, text, markerKey, nextNpcIds, actions };
+    })
+    .filter((t) => typeof t.atMs === "number" && t.text.length > 0)
+    .sort((a, b) => (a.atMs as number) - (b.atMs as number))
+    .map((t) => ({
+      atMs: t.atMs as number,
+      text: t.text,
+      markerKey: t.markerKey,
+      nextNpcIds: t.nextNpcIds,
+      actions: t.actions,
+    }));
+
+  return resolved;
+}
+
+function resolveEventAtMs(originMs: number, rawTime?: string): number | undefined {
+  if (!rawTime) return undefined;
+  const s = String(rawTime).trim();
+  if (!s) return undefined;
+
+  // ISO datetime or parseable absolute timestamp.
+  const abs = Date.parse(s);
+  if (!isNaN(abs)) return abs;
+
+  // Clock-time format like "11:17:00 AM" or "11:17 AM".
+  const m = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)$/i);
+  if (!m) return undefined;
+  let hour = Number(m[1]);
+  const minute = Number(m[2]);
+  const second = m[3] ? Number(m[3]) : 0;
+  const ampm = m[4].toUpperCase();
+  if (hour === 12) hour = 0;
+  if (ampm === "PM") hour += 12;
+
+  const d = new Date(originMs);
+  d.setHours(hour, minute, second, 0);
+  return d.getTime();
+}
+
 export default function ChatPanel({
   scenario,
   messages,
@@ -87,6 +218,7 @@ export default function ChatPanel({
   ollamaModel,
   ollamaServerAddress,
   streamingEnabled,
+  onTimelineEventsTriggered,
   members,
 }: ChatPanelProps) {
   const initialMessages: Message[] =
@@ -113,6 +245,17 @@ export default function ChatPanel({
 
   const runMultiAgentRef = useRef<typeof runMultiAgent | null>(null);
   const lastEndAtRef = useRef<number | null>(null); // クライアント側での累積終了時刻（ms）
+  const timelineEventsRef = useRef<
+    Array<{
+      atMs: number;
+      text: string;
+      markerKey: string;
+      nextNpcIds: string[];
+      actions: TimelineActionItem[];
+    }>
+  >([]);
+  const nextTimelineEventIndexRef = useRef(0);
+  const postedTimelineMarkerKeysRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     runMultiAgentRef.current = runMultiAgent;
   }, [runMultiAgent]);
@@ -121,6 +264,24 @@ export default function ChatPanel({
   useEffect(() => {
     console.log('[scenario] changed, resetting lastEndAtRef');
     lastEndAtRef.current = null;
+    postedTimelineMarkerKeysRef.current = new Set();
+    const allEvents = resolveTimelineEvents(scenario);
+    const originMs = resolveTimelineOriginMs(scenario);
+    const startupEvents =
+      typeof originMs === "number"
+        ? allEvents.filter((e) => e.atMs < originMs)
+        : [];
+    const runtimeEvents =
+      typeof originMs === "number"
+        ? allEvents.filter((e) => e.atMs >= originMs)
+        : allEvents;
+
+    timelineEventsRef.current = runtimeEvents;
+    nextTimelineEventIndexRef.current = 0;
+
+    if (startupEvents.length > 0) {
+      appendTimelineSystemEvents(startupEvents, { triggerSpeech: false });
+    }
   }, [scenario?.id]);
 
   useEffect(() => {
@@ -141,7 +302,7 @@ export default function ChatPanel({
 
   const sendMessage = async () => {
     if (!text.trim()) return;
-    const userMsg: Message = { who: "user", text };
+    const userMsg: Message = { who: "master", text };
     setMessages((prev) => [...prev, userMsg]);
     setText("");
   };
@@ -174,12 +335,15 @@ export default function ChatPanel({
     }, 0);
   };
 
-  async function runMultiAgent(selectedNpcIds: string[], rounds = 1) {
+  async function runMultiAgent(
+    selectedNpcIds: string[],
+    rounds = 1,
+    opts?: { timelineActions?: TimelineActionItem[] }
+  ) {
     setMessages((prev) => {
       const toAdd = selectedNpcIds
         .map((id) => {
           const who = `npc:${id}`;
-          if (prev.length > 0 && prev[prev.length - 1].who === who) return null;
           return {
             who,
             text: "",
@@ -192,8 +356,7 @@ export default function ChatPanel({
                 : undefined,
           } as Message;
         })
-        .filter(Boolean);
-      return [...prev, ...(toAdd as Message[])];
+      return [...prev, ...toAdd];
     });
 
     const messagesArray = messages.map((m) => {
@@ -201,7 +364,16 @@ export default function ChatPanel({
         return {
           role: "system",
           content: `【管理者発言】${m.text}`,
-          who: "user",
+          who: "master",
+          startAt: m.startAt,
+          endAt: m.endAt,
+          duration: m.duration,
+        };
+      } else if (m.who === "master" || m.who === "user") {
+        return {
+          role: "user",
+          content: m.text,
+          who: m.who,
           startAt: m.startAt,
           endAt: m.endAt,
           duration: m.duration,
@@ -244,6 +416,7 @@ export default function ChatPanel({
             : undefined,
         structured: true,
         scenario,
+        timelineActions: opts?.timelineActions ?? [],
       };
 
       const handleEvent = (evt: any) => {
@@ -263,16 +436,7 @@ export default function ChatPanel({
         if (evt.type === "timeline_start" && typeof evt.start_ms === "number") {
           let scenarioBaseMs: number | undefined = undefined;
           try {
-            const s =
-              (scenario as any)?.timeline_start ?? (scenario as any)?.timeline?.start;
-            if (s != null) {
-              if (typeof s === "number") {
-                scenarioBaseMs = s > 1e12 ? s : s * 1000;
-              } else if (typeof s === "string") {
-                const parsed = Date.parse(s);
-                if (!isNaN(parsed)) scenarioBaseMs = parsed;
-              }
-            }
+            scenarioBaseMs = resolveTimelineOriginMs(scenario);
           } catch {}
 
           const startMs: number = scenarioBaseMs ?? evt.start_ms;
@@ -289,6 +453,8 @@ export default function ChatPanel({
               )
             );
           }
+          // fire events that are already due at the start point
+          postDueTimelineEvents(startMs);
           return;
         }
 
@@ -357,7 +523,8 @@ export default function ChatPanel({
                 },
               ];
             });
-            lastEndAtRef.current = computedEndAt;
+            lastEndAtRef.current = computedEndAt + INTER_TURN_GAP_MS;
+            postDueTimelineEvents(computedEndAt + INTER_TURN_GAP_MS);
           }
           return;
         }
@@ -407,6 +574,73 @@ export default function ChatPanel({
     }
   }
 
+  function postDueTimelineEvents(untilMs: number) {
+    const all = timelineEventsRef.current;
+    let idx = nextTimelineEventIndexRef.current;
+    const due: Array<{
+      atMs: number;
+      text: string;
+      markerKey: string;
+      nextNpcIds: string[];
+      actions: TimelineActionItem[];
+    }> = [];
+
+    while (idx < all.length && all[idx].atMs <= untilMs) {
+      if (!postedTimelineMarkerKeysRef.current.has(all[idx].markerKey)) {
+        due.push(all[idx]);
+      }
+      idx += 1;
+    }
+    if (due.length === 0) return;
+
+    nextTimelineEventIndexRef.current = idx;
+    appendTimelineSystemEvents(due, { triggerSpeech: true });
+  }
+
+  function appendTimelineSystemEvents(
+    events: Array<{
+      atMs: number;
+      text: string;
+      markerKey: string;
+      nextNpcIds: string[];
+      actions: TimelineActionItem[];
+    }>,
+    opts?: { triggerSpeech?: boolean }
+  ) {
+    if (events.length === 0) return;
+    for (const e of events) postedTimelineMarkerKeysRef.current.add(e.markerKey);
+    onTimelineEventsTriggered?.(events.map((d) => d.markerKey));
+    setMessages((prev) => [
+      ...prev,
+      ...events.map((d) => ({
+        who: "master" as const,
+        text: `${new Date(d.atMs).toLocaleTimeString()} ${d.text}`,
+      })),
+    ]);
+
+    if (opts?.triggerSpeech) {
+      const uniqueNpcIds: string[] = [];
+      const actionMap: Record<string, TimelineActionItem[]> = {};
+      for (const e of events) {
+        for (const id of e.nextNpcIds) {
+          if (!uniqueNpcIds.includes(id)) uniqueNpcIds.push(id);
+        }
+        for (const action of e.actions) {
+          if (!action.actor) continue;
+          if (!actionMap[action.actor]) actionMap[action.actor] = [];
+          actionMap[action.actor].push(action);
+        }
+      }
+      for (const id of uniqueNpcIds) {
+        setTimeout(() => {
+          runMultiAgentRef.current?.([id], 1, {
+            timelineActions: actionMap[id] ?? [],
+          });
+        }, 0);
+      }
+    }
+  }
+
   useEffect(() => {
     const el = containerRef.current;
     if (el) {
@@ -424,7 +658,9 @@ export default function ChatPanel({
           <div
             key={i}
             className={`message-container flex ${
-              m.who === "user" ? "justify-end" : "justify-start"
+              m.who === "master" || m.who === "user"
+                ? "justify-end"
+                : "justify-start"
             } mb-2 items-end`}
           >
             {typeof m.who === "string" &&
@@ -455,7 +691,7 @@ export default function ChatPanel({
               })()}
             <div
               className={`message-baloon ${
-                m.who === "user"
+                m.who === "master" || m.who === "user"
                   ? "bg-blue-600 text-white"
                   : "bg-gray-100 text-gray-900"
               } px-4 py-2 rounded-lg max-w-[80%]`}

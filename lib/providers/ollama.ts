@@ -4,6 +4,7 @@ import {
   buildPromptFromMessages,
   buildProviderMessages,
   buildSpeakerPattern,
+  buildSpeakerPatternFromIds,
 } from "./shared";
 import { createJsonSchema } from "./nextTurnSchema";
 
@@ -36,16 +37,21 @@ async function callSync({
   messages,
   scenario,
   ollamaEndpoint,
+  allowedNextSpeakers,
 }: {
   model?: string;
   messages: { role: string; content: string }[];
   scenario?: Scenario;
   ollamaEndpoint?: string;
+  allowedNextSpeakers?: string[];
 }): Promise<string> {
   const prompt = buildPromptFromMessages(messages);
   const endpoint = normalizeOllamaEndpoint(ollamaEndpoint ?? process.env.OLLAMA_API_ENDPOINT);
   if (!endpoint) throw new Error("OLLAMA_API_ENDPOINT is not set");
-  const pattern = buildSpeakerPattern(scenario);
+  const pattern =
+    Array.isArray(allowedNextSpeakers) && allowedNextSpeakers.length > 0
+      ? buildSpeakerPatternFromIds(allowedNextSpeakers)
+      : buildSpeakerPattern(scenario);
   const responseSchema = createJsonSchema({
     includeDuration: true,
     speakerPattern: pattern,
@@ -75,18 +81,23 @@ async function* callStream({
   messages,
   scenario,
   ollamaEndpoint,
+  allowedNextSpeakers,
 }: {
   model?: string;
   messages: { role: string; content: string }[];
   scenario?: Scenario;
   ollamaEndpoint?: string;
+  allowedNextSpeakers?: string[];
 }) {
   const endpoint = normalizeOllamaEndpoint(
     ollamaEndpoint ?? process.env.OLLAMA_API_ENDPOINT ?? "http://localhost:11434/api/generate"
   );
 
   // console.log("[OpenAI callStream] model:", model);
-  const pattern = buildSpeakerPattern(scenario);
+  const pattern =
+    Array.isArray(allowedNextSpeakers) && allowedNextSpeakers.length > 0
+      ? buildSpeakerPatternFromIds(allowedNextSpeakers)
+      : buildSpeakerPattern(scenario);
   const scenarioSchema = createJsonSchema({
     includeDuration: false,
     speakerPattern: pattern,
