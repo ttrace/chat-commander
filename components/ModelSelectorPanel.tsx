@@ -10,6 +10,8 @@ function ModelSelectorPanel({
   setOllamaModel,
   ollamaServerAddress,
   setOllamaServerAddress,
+  streamingEnabled,
+  setStreamingEnabled,
 }: {
   open: boolean;
   onClose: () => void;
@@ -20,6 +22,8 @@ function ModelSelectorPanel({
   setOllamaModel: (model: string) => void;
   ollamaServerAddress: string;
   setOllamaServerAddress: (address: string) => void;
+  streamingEnabled: boolean;
+  setStreamingEnabled: (enabled: boolean) => void;
 }) {
   if (!open) return null;
 
@@ -35,6 +39,17 @@ function ModelSelectorPanel({
         </button>
 
         <h2 className="text-lg font-bold mb-4">モデル設定</h2>
+
+        <div className="mb-4">
+          <label className="flex items-center gap-2 my-1">
+            <input
+              type="checkbox"
+              checked={streamingEnabled}
+              onChange={(e) => setStreamingEnabled(e.target.checked)}
+            />
+            ストリーミングを有効にする
+          </label>
+        </div>
 
         <fieldset className="">
           <legend className="font-semibold">Backend:</legend>

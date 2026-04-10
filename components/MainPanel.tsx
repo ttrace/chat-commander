@@ -41,6 +41,8 @@ type MainPanelProps = {
   setOllamaModel: (m: string) => void;
   ollamaServerAddress: string;
   setOllamaServerAddress: (address: string) => void;
+  streamingEnabled: boolean;
+  setStreamingEnabled: (enabled: boolean) => void;
 };
 
 export default function MainPanel({
@@ -58,6 +60,8 @@ export default function MainPanel({
   setOllamaModel,
   ollamaServerAddress,
   setOllamaServerAddress,
+  streamingEnabled,
+  setStreamingEnabled,
 }: MainPanelProps) {
   const [scenarioList, setScenarioList] = useState<ScenarioListItem[]>([]);
 
@@ -136,6 +140,8 @@ export default function MainPanel({
           setOllamaModel={setOllamaModel}
           ollamaServerAddress={ollamaServerAddress}
           setOllamaServerAddress={setOllamaServerAddress}
+          streamingEnabled={streamingEnabled}
+          setStreamingEnabled={setStreamingEnabled}
         />
         <label htmlFor="theme-select">テーマ切替：</label>
         <div className="select-wrapper">

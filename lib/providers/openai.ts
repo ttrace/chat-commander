@@ -13,6 +13,21 @@ function getOpenAIClient() {
   return new OpenAI({ apiKey });
 }
 
+function toOpenAIMessages(
+  messages: Array<{ role: string; content: unknown }>
+): ChatCompletionMessageParam[] {
+  return messages
+    .map((m) => {
+      const role =
+        m.role === "system" || m.role === "assistant" || m.role === "user"
+          ? m.role
+          : "user";
+      const content = typeof m.content === "string" ? m.content : "";
+      return { role, content } as ChatCompletionMessageParam;
+    })
+    .filter((m) => typeof (m as any).content === "string");
+}
+
 // メッセージ変換
 function buildMessages({
   npc,
@@ -42,18 +57,25 @@ async function callSync({
   model = "gpt-5-mini",
   messages,
   schema,
+  scenario,
   ollamaEndpoint: _ollamaEndpoint,
 }: {
   model?: string;
   messages: { role: string; content: string }[];
   schema?: object;
+  scenario?: Scenario;
   ollamaEndpoint?: string;
 }) {
   const openai = getOpenAIClient();
-  const responseSchema = createOpenAIJsonSchema({ includeDuration: true });
+  const pattern = buildSpeakerPattern(scenario);
+  const responseSchema = createOpenAIJsonSchema({
+    includeDuration: true,
+    speakerPattern: pattern,
+  });
+  const safeMessages = toOpenAIMessages(messages);
   const response = await openai.chat.completions.create({
     model: model,
-    messages: messages as ChatCompletionMessageParam[],
+    messages: safeMessages,
     response_format: { type: "json_schema", json_schema: responseSchema as any },
     reasoning_effort: "low",
     // max_tokens: 2048,
@@ -81,10 +103,11 @@ async function* callStream({
     includeDuration: true,
     speakerPattern: pattern,
   });
+  const safeMessages = toOpenAIMessages(messages);
 
   const response = await openai.chat.completions.create({
     model: model,
-    messages: messages as ChatCompletionMessageParam[],
+    messages: safeMessages,
     response_format: { type: "json_schema", json_schema: responseSchema as any },
     // SDK type is behind API capabilities; keep runtime value and bypass only TS check.
     reasoning_effort: "none" as any,

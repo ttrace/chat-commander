@@ -34,27 +34,40 @@ function buildMessages({
 async function callSync({
   model = "gemmma3:4b",
   messages,
+  scenario,
   ollamaEndpoint,
 }: {
   model?: string;
   messages: { role: string; content: string }[];
+  scenario?: Scenario;
   ollamaEndpoint?: string;
 }): Promise<string> {
   const prompt = buildPromptFromMessages(messages);
   const endpoint = normalizeOllamaEndpoint(ollamaEndpoint ?? process.env.OLLAMA_API_ENDPOINT);
   if (!endpoint) throw new Error("OLLAMA_API_ENDPOINT is not set");
+  const pattern = buildSpeakerPattern(scenario);
+  const responseSchema = createJsonSchema({
+    includeDuration: true,
+    speakerPattern: pattern,
+  });
 
   const response = await fetch(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model, prompt }),
+    body: JSON.stringify({
+      model,
+      prompt,
+      format: responseSchema,
+      stream: false,
+    }),
   });
   if (!response.ok)
     throw new Error(
       `Ollama API error: ${response.status} ${response.statusText}`
     );
 
-  return await response.text();
+  const parsed = await response.json();
+  return String(parsed?.response ?? "");
 }
 
 async function* callStream({

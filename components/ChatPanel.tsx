@@ -9,6 +9,7 @@ type ChatPanelProps = {
   backend: Backend;
   ollamaModel: string;
   ollamaServerAddress: string;
+  streamingEnabled: boolean;
   members?: Member[];
   // 必要なら他のpropsを追加
 };
@@ -57,6 +58,27 @@ async function startMultiAgentStream(
   onDone?.();
 }
 
+async function startMultiAgentNoStream(
+  payload: any,
+  onDelta: (obj: any) => void,
+  onDone?: () => void
+) {
+  const res = await fetch("/api/multi-agent", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(errText || `HTTP ${res.status}`);
+  }
+
+  const data = await res.json();
+  const events = Array.isArray(data?.events) ? data.events : [];
+  for (const evt of events) onDelta(evt);
+  onDone?.();
+}
+
 export default function ChatPanel({
   scenario,
   messages,
@@ -64,6 +86,7 @@ export default function ChatPanel({
   backend,
   ollamaModel,
   ollamaServerAddress,
+  streamingEnabled,
   members,
 }: ChatPanelProps) {
   const initialMessages: Message[] =
@@ -206,150 +229,108 @@ export default function ChatPanel({
 
     setIsLoading(true);
     try {
-      await startMultiAgentStream(
-        {
-          npcIds: selectedNpcIds,
-          rounds,
-          context: messagesArray,
-          backend,
-          ollamaEndpoint: backend === "ollama" ? ollamaServerAddress : undefined,
-          model:
-            backend === "ollama"
-              ? ollamaModel
-              : backend === "gemini"
-              ? "gemini-2.5-flash"
-              : undefined,
-          structured: true,
-          scenario,
-        },
-        (evt) => {
-          // console.log('[onDelta] evt=', evt, 'lastEndAt=', lastEndAtRef.current);
+      const payload = {
+        npcIds: selectedNpcIds,
+        rounds,
+        context: messagesArray,
+        backend,
+        ollamaEndpoint: backend === "ollama" ? ollamaServerAddress : undefined,
+        streamingEnabled,
+        model:
+          backend === "ollama"
+            ? ollamaModel
+            : backend === "gemini"
+            ? "gemini-2.5-flash"
+            : undefined,
+        structured: true,
+        scenario,
+      };
+
+      const handleEvent = (evt: any) => {
         if (evt.error) {
-            setMessages((prev) => [
-              ...prev,
-              { who: "system", text: `エラー: ${evt.error}` },
-            ]);
-            setIsLoading(false);
-            return;
-          }
-          if (evt.done || evt.type === "done") {
-            setIsLoading(false);
-            return;
-          }
+          setMessages((prev) => [
+            ...prev,
+            { who: "system", text: `エラー: ${evt.error}` },
+          ]);
+          setIsLoading(false);
+          return;
+        }
+        if (evt.done || evt.type === "done") {
+          setIsLoading(false);
+          return;
+        }
 
-          // timeline start event: initialize startAt for newly added empty npc messages
-          if (evt.type === "timeline_start" && typeof evt.start_ms === "number") {
-            // Prefer scenario.timeline.start if provided in scenario.json
-            let scenarioBaseMs: number | undefined = undefined;
-            try {
-              const s = (scenario as any)?.timeline_start ?? (scenario as any)?.timeline?.start;
-              if (s != null) {
-                if (typeof s === "number") {
-                  scenarioBaseMs = s > 1e12 ? s : s * 1000;
-                } else if (typeof s === "string") {
-                  const parsed = Date.parse(s);
-                  if (!isNaN(parsed)) scenarioBaseMs = parsed;
-                }
+        if (evt.type === "timeline_start" && typeof evt.start_ms === "number") {
+          let scenarioBaseMs: number | undefined = undefined;
+          try {
+            const s =
+              (scenario as any)?.timeline_start ?? (scenario as any)?.timeline?.start;
+            if (s != null) {
+              if (typeof s === "number") {
+                scenarioBaseMs = s > 1e12 ? s : s * 1000;
+              } else if (typeof s === "string") {
+                const parsed = Date.parse(s);
+                if (!isNaN(parsed)) scenarioBaseMs = parsed;
               }
-            } catch (e) {
-              // ignore and fallback to evt.start_ms
             }
+          } catch {}
 
-            const startMs: number = scenarioBaseMs ?? evt.start_ms;
-            // set client-side last end time to timeline start, but only if not already set
-            if (lastEndAtRef.current == null) {
-              console.log('[timeline_start] initializing lastEndAtRef to', startMs);
-              lastEndAtRef.current = startMs;
-
-              // set startAt for messages that are empty placeholders (text === "") and npc
-              setMessages((prev) =>
-                prev.map((m) =>
-                  typeof m.who === "string" && m.who.startsWith("npc:") && m.text === "" && !m.startAt
-                    ? { ...m, startAt: startMs }
-                    : m
-                )
-              );
-            } else {
-              console.log('[timeline_start] ignored because lastEndAtRef already set to', lastEndAtRef.current);
-            }
-            return;
+          const startMs: number = scenarioBaseMs ?? evt.start_ms;
+          if (lastEndAtRef.current == null) {
+            lastEndAtRef.current = startMs;
+            setMessages((prev) =>
+              prev.map((m) =>
+                typeof m.who === "string" &&
+                m.who.startsWith("npc:") &&
+                m.text === "" &&
+                !m.startAt
+                  ? { ...m, startAt: startMs }
+                  : m
+              )
+            );
           }
-          let delta: string | undefined = undefined;
-          let who: string = "";
-          if (evt.delta && evt.agentId) {
-            delta = evt.delta;
+          return;
+        }
+
+        let delta: string | undefined = undefined;
+        let who: string = "";
+        if (evt.delta && evt.agentId) {
+          delta = evt.delta;
+          who = `npc:${evt.agentId}`;
+        } else if (
+          evt.message &&
+          typeof evt.message.content === "string" &&
+          evt.message.role === "assistant"
+        ) {
+          delta = evt.message.content;
+          who = "assistant";
+        } else if (
+          evt.type === "structured" &&
+          evt.utterance != null &&
+          evt.next_speaker
+        ) {
+          const finalUtterance = evt.utterance;
+          let durationSeconds: number | undefined =
+            typeof evt.duration === "number" ? evt.duration : undefined;
+          if (durationSeconds == null) {
+            const plain = String(finalUtterance ?? "").replace(/\s+/g, "");
+            durationSeconds = Math.max(1, Math.round(plain.length / 6));
+          }
+          const durationMs = Math.round(durationSeconds * 1000);
+          const computedStartAt =
+            lastEndAtRef.current ??
+            (typeof evt.start_ms === "number" ? evt.start_ms : Date.now());
+          const computedEndAt = computedStartAt + durationMs;
+
+          if (evt.next_speaker === "player") {
+            who = "system";
+            setHighlightNpcId(null);
+          } else {
             who = `npc:${evt.agentId}`;
-            // console.log('[onDelta] partial delta for', who, 'delta=', delta);
-          } else if (
-            evt.message &&
-            typeof evt.message.content === "string" &&
-            evt.message.role === "assistant"
-          ) {
-            delta = evt.message.content;
-            who = "assistant";
-            // console.log('[onDelta] assistant message delta=', delta);
-          } else if (
-            evt.type === "structured" &&
-            evt.utterance != null &&
-            evt.next_speaker
-          ) {
-            // For structured events, the utterance may have been streamed already as partials.
-            // Replace the current message text with the finalized utterance to avoid duplication,
-            // and attach duration metadata if present.
-            const finalUtterance = evt.utterance;
-            // Determine duration: prefer evt.duration, otherwise estimate
-            let durationSeconds: number | undefined = typeof evt.duration === "number" ? evt.duration : undefined;
-            let estimated = false;
-            if (durationSeconds == null) {
-              const plain = String(finalUtterance ?? "").replace(/\s+/g, "");
-              durationSeconds = Math.max(1, Math.round(plain.length / 6));
-              estimated = true;
-            }
-            const durationMs = Math.round(durationSeconds * 1000);
-
-            // Compute startAt using client-side cumulative lastEndAtRef if present
-            const beforeLastEnd = lastEndAtRef.current;
-            const computedStartAt = beforeLastEnd ?? (typeof evt.start_ms === 'number' ? evt.start_ms : Date.now());
-            const computedEndAt = computedStartAt + durationMs;
-
-            console.log('[structured] agent=', evt.agentId, 'duration=', durationSeconds, 'estimated=', estimated, 'beforeLastEnd=', beforeLastEnd, 'computedStartAt=', computedStartAt, 'computedEndAt=', computedEndAt);
-
-            if (evt.next_speaker === "player") {
-              who = "system";
-              setHighlightNpcId(null);
-            } else {
-              who = `npc:${evt.agentId}`;
-              setHighlightNpcId(evt.next_speaker);
-            }
-
-            if (who) {
-              setMessages((prev) => {
-                const idx = prev.map((m) => m.who).lastIndexOf(who as Message["who"]);
-                if (idx >= 0 && idx === prev.length - 1) {
-                  const copy = [...prev];
-                  copy[idx] = {
-                    ...copy[idx],
-                    // Replace text with finalized utterance (do not append)
-                    text: finalUtterance,
-                    // Attach duration if provided
-                    duration: durationSeconds ?? copy[idx].duration,
-                    // Use client-computed timeline info
-                    startAt: computedStartAt,
-                    endAt: computedEndAt,
-                  };
-                  return copy;
-                }
-                // No existing message, add new one with duration and timeline
-                return [...prev, { who: who as Message["who"], text: finalUtterance, duration: durationSeconds, startAt: computedStartAt, endAt: computedEndAt }];
-              });
-
-              // Update client-side cumulative end time for next utterance
-              lastEndAtRef.current = computedEndAt;
-              console.log('[structured] updated lastEndAtRef to', lastEndAtRef.current);
-            }
+            setHighlightNpcId(evt.next_speaker);
           }
-          // For non-structured deltas, existing handling below will apply
-          else if (delta !== undefined && who) {
+
+          if (who) {
             setMessages((prev) => {
               const idx = prev
                 .map((m) => m.who)
@@ -358,25 +339,65 @@ export default function ChatPanel({
                 const copy = [...prev];
                 copy[idx] = {
                   ...copy[idx],
-                  text: copy[idx].text + delta,
+                  text: finalUtterance,
+                  duration: durationSeconds ?? copy[idx].duration,
+                  startAt: computedStartAt,
+                  endAt: computedEndAt,
                 };
                 return copy;
               }
-              return [...prev, { who: who as Message["who"], text: delta! }];
+              return [
+                ...prev,
+                {
+                  who: who as Message["who"],
+                  text: finalUtterance,
+                  duration: durationSeconds,
+                  startAt: computedStartAt,
+                  endAt: computedEndAt,
+                },
+              ];
             });
+            lastEndAtRef.current = computedEndAt;
           }
-        },
-        () => {
-          setIsLoading(false);
-        },
-        (err) => {
-          setMessages((prev) => [
-            ...prev,
-            { who: "system", text: "通信でエラーが発生しました。" },
-          ]);
-          setIsLoading(false);
+          return;
         }
-      );
+
+        if (delta !== undefined && who) {
+          setMessages((prev) => {
+            const idx = prev.map((m) => m.who).lastIndexOf(who as Message["who"]);
+            if (idx >= 0 && idx === prev.length - 1) {
+              const copy = [...prev];
+              copy[idx] = {
+                ...copy[idx],
+                text: copy[idx].text + delta,
+              };
+              return copy;
+            }
+            return [...prev, { who: who as Message["who"], text: delta }];
+          });
+        }
+      };
+
+      if (streamingEnabled) {
+        await startMultiAgentStream(
+          payload,
+          handleEvent,
+          () => {
+            setIsLoading(false);
+          },
+          (_err) => {
+            setMessages((prev) => [
+              ...prev,
+              { who: "system", text: "通信でエラーが発生しました。" },
+            ]);
+            setIsLoading(false);
+          }
+        );
+      } else {
+        await startMultiAgentNoStream(payload, handleEvent, () => {
+          setIsLoading(false);
+        });
+      }
     } catch (err) {
       setMessages((prev) => [
         ...prev,

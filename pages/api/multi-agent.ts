@@ -100,6 +100,18 @@ function parseDurationValue(v: any): number | undefined {
   return undefined;
 }
 
+function parseStructuredFromText(raw: string): any | null {
+  if (!raw) return null;
+  const text = raw.replace(/```json(l)?\s*/g, "").replace(/```/g, "");
+  const extracted = extractFirstJsonObject(text);
+  if (!extracted) return null;
+  try {
+    return JSON.parse(extracted.jsonStr);
+  } catch {
+    return null;
+  }
+}
+
 function sseWrite(res: NextApiResponse, obj: any) {
   res.write(`data: ${JSON.stringify(obj)}\n\n`);
 }
@@ -124,6 +136,7 @@ export default async function handler(
     structured,
     model,
     ollamaEndpoint,
+    streamingEnabled = true,
   } = req.body as any;
 
   if (!backend || !(backend in PROVIDERS)) {
@@ -149,11 +162,20 @@ export default async function handler(
   });
   const validateNextTurn = ajv.compile(nextTurnSchema);
 
-  res.setHeader("Content-Type", "text/event-stream");
-  res.setHeader("Cache-Control", "no-cache, no-transform");
-  res.setHeader("Connection", "keep-alive");
-  res.setHeader("X-Accel-Buffering", "no");
-  res.flushHeaders?.();
+  const useStreaming = Boolean(streamingEnabled);
+  const bufferedEvents: any[] = [];
+  const emit = (obj: any) => {
+    if (useStreaming) sseWrite(res, obj);
+    else bufferedEvents.push(obj);
+  };
+
+  if (useStreaming) {
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders?.();
+  }
 
   // timeline base (reference) for this request
   // 追加: scenario.timeline.start を優先する
@@ -175,7 +197,7 @@ export default async function handler(
   }
   let cumulativeMs = 0;
   // send timeline start event so clients can initialize startAt
-  sseWrite(res, {
+  emit({
     type: "timeline_start",
     start_ms: timelineBaseMs,
     start_offset_s: 0,
@@ -197,7 +219,7 @@ export default async function handler(
         const memberModel = npc.model ?? model;
 
         if (!(memberBackend in PROVIDERS)) {
-          sseWrite(res, {
+          emit({
             type: "error",
             agentId: id,
             name: npc.name,
@@ -252,170 +274,189 @@ export default async function handler(
         );
         console.log(messagesWithJson);
 
-        if (!provider.callStream) {
-          sseWrite(res, {
-            type: "error",
-            message: `Provider ${backendKey} does not support streaming`,
-          });
-          continue;
-        }
-
         try {
-          let buffer = "";
-          let utteranceBuffer = "";
-          let previousSentBuffer = ""; // 前回送信したutteranceを保存
-
-          // 受信チャンク処理のループ
-          // console.log(
-          //   `[multi-agent] Starting stream for npcId=${id} backend=${backendKey}`
-          // );
-          // console.log(messagesWithJson);
-          for await (const chunk of provider.callStream({
-            model,
-            messages: messagesWithJson,
-            scenario,
-            ollamaEndpoint: typeof ollamaEndpoint === "string" ? ollamaEndpoint : undefined,
-          })) {
-            // console.log(`[multi-agent stream] npcId=${id} chunk:`, chunk);
-            let text: string;
-            if (typeof chunk === "string") {
-              text = chunk;
-            } else if (chunk && typeof chunk === "object" && "text" in chunk) {
-              text = chunk.text;
-            } else {
-              text = ""; // または適切なデフォルト値
+          if (useStreaming) {
+            if (!provider.callStream) {
+              emit({
+                type: "error",
+                message: `Provider ${backendKey} does not support streaming`,
+              });
+              continue;
             }
 
-            // Markdownコードブロック除去
-            text = text.replace(/```json(l)*\s*/, "").replace(/```/g, "");
+            let buffer = "";
+            let previousSentBuffer = "";
 
-            buffer += text;
-            // console.log(`[multi-agent stream] npcId=${id} text:`, buffer);
-            // utterance フィールドの文字列を抽出する正規表現 （部分的な文字列をリアルタイムに蓄積）
-            const utteranceMatch = buffer.match(/"utterance"\s*:\s*"([^"]*)/);
-            const nextSpeakerMatch = buffer.match(
-              /"utterance"\s*:\s*"([^"]*)"/
-            );
+            for await (const chunk of provider.callStream({
+              model: memberModel,
+              messages: messagesWithJson,
+              scenario,
+              ollamaEndpoint:
+                typeof ollamaEndpoint === "string" ? ollamaEndpoint : undefined,
+            })) {
+              let text: string;
+              if (typeof chunk === "string") text = chunk;
+              else if (chunk && typeof chunk === "object" && "text" in chunk) {
+                text = chunk.text;
+              } else text = "";
 
-            // if (next
-            text = text.replace(/{\n*\s*"utterance"\s*:\s*"/g, "");
-            text = text.replace(/[":{}]/g, "");
-            // console.log("[multi-agent] buffer:", buffer);
+              text = text.replace(/```json(l)*\s*/, "").replace(/```/g, "");
+              buffer += text;
 
-            let tailingText = "";
-            if (nextSpeakerMatch && memberBackend === "gemini") {
-              tailingText = text.replace(/,[\s\S]*next_speaker[\s\S]*.*/g, "");
-              console.log("末尾削り", tailingText);
-            }
+              const utteranceMatch = buffer.match(/"utterance"\s*:\s*"([^"]*)/);
+              const nextSpeakerMatch = buffer.match(/"utterance"\s*:\s*"([^"]*)"/);
 
-            if (utteranceMatch && !nextSpeakerMatch) {
-              // バッファから現在の utterance の中身を取り出し、安全に unescape する
-              const currentRaw = utteranceMatch[1];
-              const currentUtterance = unescapePartialString(currentRaw);
+              text = text.replace(/{\n*\s*"utterance"\s*:\s*"/g, "");
+              text = text.replace(/[":{}]/g, "");
 
-              // 差分を計算（前回送信分を previousSentBuffer で保持）
-              const prev = previousSentBuffer || "";
-              const deltaText = currentUtterance.startsWith(prev)
-                ? currentUtterance.slice(prev.length)
-                : currentUtterance;
+              let tailingText = "";
+              if (nextSpeakerMatch && memberBackend === "gemini") {
+                tailingText = text.replace(/,[\s\S]*next_speaker[\s\S]*.*/g, "");
+              }
 
-              if (deltaText) {
-                previousSentBuffer = currentUtterance; // 送信済みを更新
-                sseWrite(res, {
+              if (utteranceMatch && !nextSpeakerMatch) {
+                const currentRaw = utteranceMatch[1];
+                const currentUtterance = unescapePartialString(currentRaw);
+                const prev = previousSentBuffer || "";
+                const deltaText = currentUtterance.startsWith(prev)
+                  ? currentUtterance.slice(prev.length)
+                  : currentUtterance;
+
+                if (deltaText) {
+                  previousSentBuffer = currentUtterance;
+                  emit({
+                    type: "utterance",
+                    agentId: id,
+                    name: npc.name,
+                    delta: deltaText,
+                  });
+                }
+              }
+
+              if (tailingText !== "") {
+                emit({
                   type: "utterance",
                   agentId: id,
                   name: npc.name,
-                  delta: deltaText,
+                  delta: tailingText,
                 });
               }
-            }
 
-            if (tailingText !== "") {
-              sseWrite(res, {
-                type: "utterance",
-                agentId: id,
-                name: npc.name,
-                delta: tailingText,
-              });
-            }
+              let extracted = extractFirstJsonObject(buffer);
+              while (extracted) {
+                try {
+                  const parsed = JSON.parse(extracted.jsonStr);
+                  const duration = parseDurationValue(parsed.duration);
+                  let durationSeconds = duration ?? undefined;
+                  let estimated = false;
+                  if (durationSeconds == null) {
+                    const utter = String(parsed.utterance ?? "").replace(/\s+/g, "");
+                    durationSeconds = Math.max(1, Math.round(utter.length / 6));
+                    estimated = true;
+                  }
 
-            // バッファに完成した JSON オブジェクトが含まれるか確認して抽出
-            let extracted = extractFirstJsonObject(buffer);
-            while (extracted) {
-              try {
-                const parsed = JSON.parse(extracted.jsonStr);
-                console.log("[multi-agent] parsed structured:", parsed);
-                const nextSpeaker = parsed.next_speaker;
-                const duration = parseDurationValue(parsed.duration);
+                  const durationMs = Math.round(durationSeconds * 1000);
+                  const startMs = timelineBaseMs + cumulativeMs;
+                  const endMs = startMs + durationMs;
+                  const startOffsetS =
+                    Math.round((cumulativeMs / 1000) * 100) / 100;
 
-                // timeline-aware structured payload
-                // Determine duration (use parsed value or estimate if missing)
-                let durationSeconds = duration ?? undefined;
-                let estimated = false;
-                if (durationSeconds == null) {
-                  const utter = String(parsed.utterance ?? "").replace(
-                    /\s+/g,
-                    ""
-                  );
-                  // estimate: characters / 6 chars per second
-                  const est = Math.max(1, Math.round(utter.length / 6));
-                  durationSeconds = est;
-                  estimated = true;
+                  emit({
+                    type: "structured",
+                    agentId: id,
+                    name: npc.name,
+                    utterance: parsed.utterance ?? "",
+                    next_speaker: parsed.next_speaker,
+                    duration: durationSeconds,
+                    start_ms: startMs,
+                    end_ms: endMs,
+                    start_offset_s: startOffsetS,
+                    estimated_duration: estimated,
+                  });
+
+                  cumulativeMs += durationMs;
+                } catch (e) {
+                  console.error("JSON parse error:", e, extracted.jsonStr);
                 }
-                const durationMs = Math.round(durationSeconds * 1000);
-                const startMs = timelineBaseMs + cumulativeMs;
-                const endMs = startMs + durationMs;
-                const startOffsetS =
-                  Math.round((cumulativeMs / 1000) * 100) / 100; // 2 decimal
 
-                // log for debugging
-                console.log(
-                  `[multi-agent] sending structured for ${id} start_offset_s=${startOffsetS} duration=${durationSeconds} estimated=${estimated}`
-                );
-
-                sseWrite(res, {
-                  type: "structured",
-                  agentId: id,
-                  name: npc.name,
-                  utterance: parsed.utterance ?? "",
-                  next_speaker: nextSpeaker,
-                  duration: durationSeconds,
-                  start_ms: startMs,
-                  end_ms: endMs,
-                  start_offset_s: startOffsetS,
-                  estimated_duration: estimated,
-                });
-
-                // 累積を進める
-                cumulativeMs += durationMs;
-                console.log(
-                  `[multi-agent] updated cumulativeMs=${cumulativeMs} (+${durationMs})`
-                );
-              } catch (e) {
-                console.error("JSON parse error:", e, extracted.jsonStr);
+                buffer = buffer.slice(extracted.endIndex);
+                extracted = extractFirstJsonObject(buffer);
               }
 
-              // 抽出した分をバッファから削除して、継続して残りのオブジェクトを探す
-              buffer = buffer.slice(extracted.endIndex);
-              extracted = extractFirstJsonObject(buffer);
             }
-            // utteranceBuffer と previousSentBuffer をクリア（JSON処理完了に合わせて）
-            utteranceBuffer = "";
-            previousSentBuffer = "";
+          } else {
+            if (!provider.callSync) {
+              emit({
+                type: "error",
+                message: `Provider ${backendKey} does not support non-streaming`,
+              });
+              continue;
+            }
+
+            const raw = await provider.callSync({
+              model: memberModel,
+              messages: messagesWithJson,
+              scenario,
+              ollamaEndpoint:
+                typeof ollamaEndpoint === "string" ? ollamaEndpoint : undefined,
+            });
+            const parsed = parseStructuredFromText(raw);
+            if (!parsed) {
+              emit({
+                type: "error",
+                message: `Failed to parse non-streaming response for ${id}`,
+              });
+              continue;
+            }
+
+            const duration = parseDurationValue(parsed.duration);
+            let durationSeconds = duration ?? undefined;
+            let estimated = false;
+            if (durationSeconds == null) {
+              const utter = String(parsed.utterance ?? "").replace(/\s+/g, "");
+              durationSeconds = Math.max(1, Math.round(utter.length / 6));
+              estimated = true;
+            }
+            const durationMs = Math.round(durationSeconds * 1000);
+            const startMs = timelineBaseMs + cumulativeMs;
+            const endMs = startMs + durationMs;
+            const startOffsetS = Math.round((cumulativeMs / 1000) * 100) / 100;
+
+            emit({
+              type: "structured",
+              agentId: id,
+              name: npc.name,
+              utterance: parsed.utterance ?? "",
+              next_speaker: parsed.next_speaker,
+              duration: durationSeconds,
+              start_ms: startMs,
+              end_ms: endMs,
+              start_offset_s: startOffsetS,
+              estimated_duration: estimated,
+            });
+            cumulativeMs += durationMs;
           }
         } catch (err: any) {
           console.error(`stream error for npc=${id}`, err);
-          sseWrite(res, { type: "error", message: err.message || String(err) });
+          emit({ type: "error", message: err.message || String(err) });
         }
       }
     }
-    sseWrite(res, { type: "done" });
-    res.end();
+    emit({ type: "done" });
+    if (useStreaming) {
+      res.end();
+    } else {
+      res.status(200).json({ events: bufferedEvents });
+    }
   } catch (err: any) {
-    sseWrite(res, {
+    emit({
       type: "error",
       message: err.message || String(err),
     });
-    res.end();
+    if (useStreaming) {
+      res.end();
+    } else {
+      res.status(500).json({ events: bufferedEvents });
+    }
   }
 }

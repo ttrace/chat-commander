@@ -48,10 +48,19 @@ async function callSync({
   ollamaEndpoint?: string;
 }) {
   const ai = getGeminiClient();
+  const pattern = buildSpeakerPattern(scenario);
+  const responseSchema = createGeminiSchema(Type, {
+    includeDuration: true,
+    speakerPattern: pattern,
+  });
   const prompt = buildPromptFromMessages(messages);
   const response = await ai.models.generateContent({
     model: "gemini-2.5-flash",
     contents: prompt,
+    config: {
+      responseMimeType: "application/json",
+      responseSchema: responseSchema as any,
+    },
   });
   const text = response.text ?? "";
   if (!text) throw new Error("No text returned from Gemini");

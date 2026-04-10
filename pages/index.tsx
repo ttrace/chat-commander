@@ -18,6 +18,7 @@ export default function Home() {
   const [backend, setBackend] = useState<Backend>("openai");
   const [ollamaModel, setOllamaModel] = useState("ollama:latest");
   const [ollamaServerAddress, setOllamaServerAddress] = useState("http://localhost:11434");
+  const [streamingEnabled, setStreamingEnabled] = useState(true);
 
   //テーマ
   const [theme, setTheme] = useState<string>("default");
@@ -57,6 +58,8 @@ export default function Home() {
             setOllamaModel={setOllamaModel}
             ollamaServerAddress={ollamaServerAddress}
             setOllamaServerAddress={setOllamaServerAddress}
+            streamingEnabled={streamingEnabled}
+            setStreamingEnabled={setStreamingEnabled}
           />
         </div>
         <div className="col-span-2 flex flex-col">
@@ -68,6 +71,7 @@ export default function Home() {
             backend={backend} // 追加: ChatPanelへ渡す
             ollamaModel={ollamaModel} // 追加: ChatPanelへ渡す
             ollamaServerAddress={ollamaServerAddress}
+            streamingEnabled={streamingEnabled}
             members={members} // 追加: ChatPanelへ渡す
           />
         </div>
