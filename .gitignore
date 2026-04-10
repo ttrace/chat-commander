@@ -3,6 +3,7 @@ node_modules
 .env.local
 .env
 .DS_Store
+tsconfig.tsbuildinfo
 
 # public/scenarios 以下をすべて無視
 /public/scenarios/*
